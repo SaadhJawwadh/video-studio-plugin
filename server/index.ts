@@ -28,9 +28,13 @@ import type {
   ThemeSurface,
   VideoAnnotation,
   VideoModeId,
+  WorkspaceBucketUsage,
+  WorkspaceCleanupBucketId,
 } from "./types.js";
 import {
+  cleanWorkspaceBuckets,
   discoverAndSyncProjects,
+  getWorkspaceCleanupUsage,
   loadProjectTimeline,
   mapEditToRaw,
   probeMedia,
@@ -538,9 +542,11 @@ async function main() {
         discoverAndSyncProjects(draft);
       });
       const skills = discoverAllSkills(state.activeWorkspace, args.includePluginSkills ?? true);
+      const workspaceUsage = getWorkspaceCleanupUsage(state.activeWorkspace);
       const data = {
         state,
         skills,
+        workspaceUsage,
         mediaBaseUrl: media.baseUrl,
         mediaToken: media.token,
       };
@@ -570,7 +576,8 @@ async function main() {
       });
       media.resetWatchers(resolved);
       const skills = discoverAllSkills(resolved, true);
-      return makeTextResult("ok", { state, skills });
+      const workspaceUsage = getWorkspaceCleanupUsage(resolved);
+      return makeTextResult("ok", { state, skills, workspaceUsage });
     },
   );
 
@@ -1386,7 +1393,8 @@ async function main() {
         discoverAndSyncProjects(draft);
       });
       media.broadcastEvent("workspace_changed", { deleted: cleanRel });
-      return makeTextResult("ok", { state, deleted: cleanRel });
+      const workspaceUsage = getWorkspaceCleanupUsage(root);
+      return makeTextResult("ok", { state, deleted: cleanRel, workspaceUsage });
     },
   );
 
@@ -1464,7 +1472,51 @@ async function main() {
       const state = store.update((draft) => {
         discoverAndSyncProjects(draft);
       });
-      return makeTextResult("ok", { state, freedBytes, removedCount });
+      const workspaceUsage = getWorkspaceCleanupUsage(root);
+      return makeTextResult("ok", { state, freedBytes, removedCount, workspaceUsage });
+    },
+  );
+
+  registerAppTool(
+    server,
+    "app_clean_workspace",
+    {
+      description:
+        "Safely clear selected workspace data buckets (scratch, raw_footage, export, temp_misc, reference) while preserving plugin files, skills, reusable scripts, fonts, audio SFX, styles, and templates.",
+      inputSchema: {
+        targets: z
+          .array(z.enum(["scratch", "raw_footage", "export", "temp_misc", "reference"]))
+          .min(1),
+        pruneEmptyProjects: z.boolean().optional(),
+      },
+      _meta: appMeta,
+    },
+    async (args) => {
+      const root = store.getState().activeWorkspace;
+      let resultData: {
+        freedBytes: number;
+        removedCount: number;
+        removedProjects: string[];
+        workspaceUsage: WorkspaceBucketUsage[];
+      } = {
+        freedBytes: 0,
+        removedCount: 0,
+        removedProjects: [],
+        workspaceUsage: [],
+      };
+      const state = store.update((draft) => {
+        resultData = cleanWorkspaceBuckets(
+          root,
+          args.targets as WorkspaceCleanupBucketId[],
+          draft,
+          args.pruneEmptyProjects ?? true,
+        );
+      });
+      media.broadcastEvent("workspace_changed", { cleanedWorkspace: args.targets });
+      return makeTextResult("ok", {
+        state,
+        ...resultData,
+      });
     },
   );
 

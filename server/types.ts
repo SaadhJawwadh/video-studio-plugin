@@ -278,3 +278,19 @@ export interface StudioState {
   skillPresets: SkillPreset[];
   updatedAt: string;
 }
+
+export type WorkspaceCleanupBucketId =
+  | "scratch"
+  | "raw_footage"
+  | "export"
+  | "temp_misc"
+  | "reference";
+
+export interface WorkspaceBucketUsage {
+  id: WorkspaceCleanupBucketId;
+  label: string;
+  pathHint: string;
+  bytes: number;
+  fileCount: number;
+  defaultSelected: boolean;
+}

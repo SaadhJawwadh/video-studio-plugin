@@ -75,6 +75,18 @@ export const THEME_SURFACES: Array<{ id: ThemeSurface; label: string }> = [
   { id: "light", label: "Light" },
 ];
 
+export function formatBytesClient(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val.toFixed(idx === 0 ? 0 : val >= 100 ? 0 : 1)} ${units[idx]}`;
+}
+
 export function fmtTimecode(sec?: number): string {
   if (sec === undefined || !Number.isFinite(sec) || sec < 0) return "00:00.000";
   const m = Math.floor(sec / 60);

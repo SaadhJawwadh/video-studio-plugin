@@ -9,7 +9,7 @@ Native Antigravity MCP App plugin (`video-studio`) providing an end-to-end editi
 ## Features
 
 - **5-Tab Studio Pipeline**:
-  - **Ingest**: Drag-and-drop streaming upload via a local loopback companion media server (`127.0.0.1:47821`), Finder copy/move import, Mode 1–6 workflow selection, workspace asset manager with **Reveal in Finder** and safe file deletion, and temp scratch cache cleanup.
+  - **Ingest**: Drag-and-drop streaming upload via a local loopback companion media server (`127.0.0.1:47821`), Finder copy/move import, Mode 1–6 workflow selection, workspace asset manager with **Reveal in Finder** and safe file deletion, temp scratch cache cleanup, and an on-demand **Reset workspace** panel to clear raw clips, exports, scratch builds, and temp caches while preserving plugin files, skills, scripts, fonts, and SFX.
   - **Watch**: Frame-accurate playback (`J/K/L`, step frame, speed), always-ready direct on-canvas pin/box/arrow spatial annotation with immediate floating inline comments, A/B wipe compare, safe-zone overlays, 4-lane visual timeline (50ms RMS waveform + `< -33 dB` silences, A/B cutaways, clickable captions, foley cues), and inline caption editing.
   - **Storyboard**: Live sandboxed HTML storyboard preview (`export/*_storyboard.html`) paired with companion JSON beat plans, beat diff editor, and inline storyboard commenting.
   - **QC**: Pipeline stage progress bar, automated `ffprobe` cadence (`badDt`, B-frames, `PTS != DTS`), 1s peak bitrate & `ebur128` LUFS scorecard, click-to-seek anomaly jumps, 3-slice rendered audio QC player, and contact sheet zoom viewer.

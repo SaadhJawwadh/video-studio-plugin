@@ -12,6 +12,8 @@ import type {
   TimelineCutaway,
   TimelineSegment,
   VideoModeId,
+  WorkspaceBucketUsage,
+  WorkspaceCleanupBucketId,
 } from "./types.js";
 
 const execFileAsync = promisify(execFile);
@@ -456,6 +458,306 @@ export function discoverAndSyncProjects(draft: StudioState): void {
       draft.activeStoryboardPath = active.storyboards[0].htmlPath;
     }
   }
+}
+
+const ROOT_MEDIA_RE = /\.(mp4|mov|mkv|webm|mp3|wav|m4a|aac)$/i;
+const CLEAN_SKELETON_DIRS = [
+  "raw_footage",
+  "export",
+  "export/thumbnails",
+  "scratch",
+  "reference",
+  "prompts",
+  "tmp",
+];
+const DS_STORE_DIRS = [".", "raw_footage", "export", "scratch", "reference", "assets", "prompts", "tmp"];
+
+function measureDirUsage(absDir: string): { bytes: number; fileCount: number } {
+  if (!fs.existsSync(absDir)) return { bytes: 0, fileCount: 0 };
+  let bytes = 0;
+  let fileCount = 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return { bytes: 0, fileCount: 0 };
+  }
+  for (const e of entries) {
+    if (e.name === ".DS_Store") continue;
+    const p = path.join(absDir, e.name);
+    if (e.isDirectory()) {
+      const sub = measureDirUsage(p);
+      bytes += sub.bytes;
+      fileCount += sub.fileCount;
+    } else if (e.isFile() || e.isSymbolicLink()) {
+      fileCount++;
+      try {
+        bytes += fs.lstatSync(p).size;
+      } catch {
+        // ignore stat failure
+      }
+    }
+  }
+  return { bytes, fileCount };
+}
+
+function listStrayRootMedia(workspaceRoot: string): string[] {
+  if (!fs.existsSync(workspaceRoot)) return [];
+  try {
+    return fs
+      .readdirSync(workspaceRoot, { withFileTypes: true })
+      .filter((e) => e.isFile() && ROOT_MEDIA_RE.test(e.name))
+      .map((e) => path.join(workspaceRoot, e.name));
+  } catch {
+    return [];
+  }
+}
+
+function listDsStoreFiles(workspaceRoot: string): string[] {
+  const out: string[] = [];
+  for (const rel of DS_STORE_DIRS) {
+    const dir = rel === "." ? workspaceRoot : resolveSafePath(workspaceRoot, rel);
+    if (!dir) continue;
+    const ds = path.join(dir, ".DS_Store");
+    if (fs.existsSync(ds)) out.push(ds);
+  }
+  return out;
+}
+
+export function getWorkspaceCleanupUsage(workspaceRoot: string): WorkspaceBucketUsage[] {
+  const safeMeasure = (rel: string) => {
+    const abs = resolveSafePath(workspaceRoot, rel);
+    return abs ? measureDirUsage(abs) : { bytes: 0, fileCount: 0 };
+  };
+
+  const scratch = safeMeasure("scratch");
+  const raw = safeMeasure("raw_footage");
+  const exp = safeMeasure("export");
+  const tmpUsage = safeMeasure("tmp");
+  const pycache = safeMeasure("scripts/__pycache__");
+  const rootMedia = listStrayRootMedia(workspaceRoot);
+  const rootMediaBytes = rootMedia.reduce((acc, p) => acc + (fs.existsSync(p) ? fs.statSync(p).size : 0), 0);
+  const refs = safeMeasure("reference");
+  const prompts = safeMeasure("prompts");
+
+  return [
+    {
+      id: "scratch",
+      label: "Scratch & build caches",
+      pathHint: "scratch/*",
+      bytes: scratch.bytes,
+      fileCount: scratch.fileCount,
+      defaultSelected: true,
+    },
+    {
+      id: "raw_footage",
+      label: "Raw footage clips",
+      pathHint: "raw_footage/*",
+      bytes: raw.bytes,
+      fileCount: raw.fileCount,
+      defaultSelected: true,
+    },
+    {
+      id: "export",
+      label: "Exported videos, previews & storyboards",
+      pathHint: "export/*",
+      bytes: exp.bytes,
+      fileCount: exp.fileCount,
+      defaultSelected: true,
+    },
+    {
+      id: "temp_misc",
+      label: "Temp files, Python caches & stray root media",
+      pathHint: "tmp/*, scripts/__pycache__, root *.mp3/*.mp4",
+      bytes: tmpUsage.bytes + pycache.bytes + rootMediaBytes,
+      fileCount: tmpUsage.fileCount + pycache.fileCount + rootMedia.length,
+      defaultSelected: true,
+    },
+    {
+      id: "reference",
+      label: "References & prompt drafts",
+      pathHint: "reference/*, prompts/*",
+      bytes: refs.bytes + prompts.bytes,
+      fileCount: refs.fileCount + prompts.fileCount,
+      defaultSelected: false,
+    },
+  ];
+}
+
+function emptyDirectoryContents(absDir: string): { freedBytes: number; removedCount: number } {
+  if (!fs.existsSync(absDir)) return { freedBytes: 0, removedCount: 0 };
+  let freedBytes = 0;
+  let removedCount = 0;
+  for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+    const childAbs = path.join(absDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = measureDirUsage(childAbs);
+      freedBytes += sub.bytes;
+      removedCount += Math.max(1, sub.fileCount);
+    } else if (entry.name !== ".DS_Store") {
+      try {
+        freedBytes += fs.lstatSync(childAbs).size;
+      } catch {
+        // ignore
+      }
+      removedCount++;
+    }
+    fs.rmSync(childAbs, { recursive: true, force: true });
+  }
+  return { freedBytes, removedCount };
+}
+
+export function cleanWorkspaceBuckets(
+  workspaceRoot: string,
+  targets: WorkspaceCleanupBucketId[],
+  draft: StudioState,
+  pruneEmptyProjects = true,
+): {
+  freedBytes: number;
+  removedCount: number;
+  removedProjects: string[];
+  workspaceUsage: WorkspaceBucketUsage[];
+} {
+  let freedBytes = 0;
+  let removedCount = 0;
+  const targetSet = new Set(targets);
+
+  const wipeRelDir = (relDir: string) => {
+    const abs = resolveSafePath(workspaceRoot, relDir);
+    if (!abs) return;
+    const res = emptyDirectoryContents(abs);
+    freedBytes += res.freedBytes;
+    removedCount += res.removedCount;
+  };
+
+  if (targetSet.has("scratch")) wipeRelDir("scratch");
+  if (targetSet.has("raw_footage")) wipeRelDir("raw_footage");
+  if (targetSet.has("export")) wipeRelDir("export");
+  if (targetSet.has("reference")) {
+    wipeRelDir("reference");
+    wipeRelDir("prompts");
+  }
+  if (targetSet.has("temp_misc")) {
+    wipeRelDir("tmp");
+    const pycacheAbs = resolveSafePath(workspaceRoot, "scripts/__pycache__");
+    if (pycacheAbs && fs.existsSync(pycacheAbs)) {
+      const sub = measureDirUsage(pycacheAbs);
+      freedBytes += sub.bytes;
+      removedCount += Math.max(1, sub.fileCount);
+      fs.rmSync(pycacheAbs, { recursive: true, force: true });
+    }
+    for (const mediaAbs of listStrayRootMedia(workspaceRoot)) {
+      try {
+        freedBytes += fs.statSync(mediaAbs).size;
+        fs.unlinkSync(mediaAbs);
+        removedCount++;
+      } catch {
+        // ignore
+      }
+    }
+    for (const dsAbs of listDsStoreFiles(workspaceRoot)) {
+      try {
+        fs.unlinkSync(dsAbs);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  for (const relDir of CLEAN_SKELETON_DIRS) {
+    const abs = resolveSafePath(workspaceRoot, relDir);
+    if (abs) fs.mkdirSync(abs, { recursive: true });
+  }
+
+  // Reconcile state paths against cleaned workspace
+  if (draft.activeVideoPath) {
+    const abs = resolveSafePath(workspaceRoot, draft.activeVideoPath);
+    if (!abs || !fs.existsSync(abs)) draft.activeVideoPath = undefined;
+  }
+  if (draft.compareVideoPath) {
+    const abs = resolveSafePath(workspaceRoot, draft.compareVideoPath);
+    if (!abs || !fs.existsSync(abs)) draft.compareVideoPath = undefined;
+  }
+  if (draft.activeStoryboardPath) {
+    const abs = resolveSafePath(workspaceRoot, draft.activeStoryboardPath);
+    if (!abs || !fs.existsSync(abs)) draft.activeStoryboardPath = undefined;
+  }
+
+  const existsRel = (rel: string) => {
+    const abs = resolveSafePath(workspaceRoot, rel);
+    return Boolean(abs && fs.existsSync(abs));
+  };
+
+  for (const p of Object.values(draft.projects)) {
+    p.rawFiles = p.rawFiles.filter(existsRel);
+    p.colorSyncFiles = p.colorSyncFiles.filter(existsRel);
+    p.masterVideos = p.masterVideos.filter(existsRel);
+    p.previewVideos = p.previewVideos.filter(existsRel);
+    p.storyboards = p.storyboards.filter((s) => existsRel(s.htmlPath));
+    p.thumbnails = p.thumbnails.filter(existsRel);
+    p.svgAssets = p.svgAssets.filter(existsRel);
+    p.contactSheets = p.contactSheets.filter(existsRel);
+    p.scratchDirRel = p.scratchDirRel && existsRel(p.scratchDirRel) ? p.scratchDirRel : undefined;
+    if (!p.scratchDirRel) p.scratchSizeBytes = 0;
+    p.offsetsPath = p.offsetsPath && existsRel(p.offsetsPath) ? p.offsetsPath : undefined;
+    p.rendererHtmlPath = p.rendererHtmlPath && existsRel(p.rendererHtmlPath) ? p.rendererHtmlPath : undefined;
+    for (const k of Object.keys(p.probes)) {
+      if (!existsRel(k)) delete p.probes[k];
+    }
+    if (p.publishMeta.selectedThumbnailPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.selectedThumbnailPath);
+      if (!abs || !fs.existsSync(abs)) p.publishMeta.selectedThumbnailPath = undefined;
+    }
+    if (p.publishMeta.layeredSvgPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.layeredSvgPath);
+      if (!abs || !fs.existsSync(abs)) p.publishMeta.layeredSvgPath = undefined;
+    }
+    if (p.publishMeta.speakerRefPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.speakerRefPath);
+      if (!abs || !fs.existsSync(abs)) p.publishMeta.speakerRefPath = undefined;
+    }
+    if (p.publishMeta.brollRefPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.brollRefPath);
+      if (!abs || !fs.existsSync(abs)) p.publishMeta.brollRefPath = undefined;
+    }
+    if (p.publishMeta.maskPngPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.maskPngPath);
+      if (!abs || !fs.existsSync(abs)) p.publishMeta.maskPngPath = undefined;
+    }
+  }
+
+  discoverAndSyncProjects(draft);
+
+  const removedProjects: string[] = [];
+  if (pruneEmptyProjects) {
+    for (const [pid, p] of Object.entries(draft.projects)) {
+      const hasProjectArtifacts =
+        p.rawFiles.length > 0 ||
+        p.colorSyncFiles.length > 0 ||
+        p.masterVideos.length > 0 ||
+        p.previewVideos.length > 0 ||
+        p.storyboards.length > 0 ||
+        p.thumbnails.length > 0 ||
+        p.svgAssets.length > 0 ||
+        p.contactSheets.length > 0 ||
+        Boolean(p.scratchDirRel);
+      if (!hasProjectArtifacts) {
+        delete draft.projects[pid];
+        removedProjects.push(pid);
+      }
+    }
+    if (!draft.projects[draft.activeProjectId]) {
+      const remaining = Object.keys(draft.projects);
+      draft.activeProjectId = remaining[0] ?? "";
+    }
+  }
+
+  return {
+    freedBytes,
+    removedCount,
+    removedProjects,
+    workspaceUsage: getWorkspaceCleanupUsage(workspaceRoot),
+  };
 }
 
 export function mapRawToEdit(rawSec: number, segments: TimelineSegment[]): number {

@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Film,
+  FolderOpen,
   Layout,
+  Plus,
   Share2,
   Upload,
 } from "lucide-react";
@@ -22,17 +24,22 @@ import type {
   ThemeSurface,
   TimelineCaption,
   VideoModeId,
+  WorkspaceBucketUsage,
+  WorkspaceCleanupBucketId,
 } from "./types";
+import { VIDEO_MODES, formatBytesClient } from "./utils";
 import { SkillModelBar } from "./components/SkillModelBar";
 import { IngestTab } from "./components/IngestTab";
 import { WatchTab } from "./components/WatchTab";
 import { StoryboardTab } from "./components/StoryboardTab";
 import { QcTab } from "./components/QcTab";
 import { PublishTab } from "./components/PublishTab";
+import { WorkspaceResetPanel } from "./components/WorkspaceResetPanel";
 
 interface BootstrapPayload {
   state: StudioState;
   skills: SkillEntry[];
+  workspaceUsage?: WorkspaceBucketUsage[];
   mediaBaseUrl: string;
   mediaToken: string;
 }
@@ -40,11 +47,14 @@ interface BootstrapPayload {
 export default function App() {
   const [studioState, setStudioState] = useState<StudioState | null>(null);
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [workspaceUsage, setWorkspaceUsage] = useState<WorkspaceBucketUsage[]>([]);
   const [mediaBaseUrl, setMediaBaseUrl] = useState("");
   const [mediaToken, setMediaToken] = useState("");
   const [sseConnected, setSseConnected] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [watchTimeSec, setWatchTimeSec] = useState(0);
+  const [emptyProjName, setEmptyProjName] = useState("");
+  const [emptyProjMode, setEmptyProjMode] = useState<VideoModeId>(1);
   const noticeTimerRef = useRef<number | null>(null);
 
   const showNotice = useCallback((msg: string) => {
@@ -68,6 +78,7 @@ export default function App() {
       if (sc?.state) {
         setStudioState(sc.state);
         if (sc.skills) setSkills(sc.skills);
+        if (sc.workspaceUsage) setWorkspaceUsage(sc.workspaceUsage);
         if (sc.mediaBaseUrl) setMediaBaseUrl(sc.mediaBaseUrl);
         if (sc.mediaToken) setMediaToken(sc.mediaToken);
       }
@@ -126,9 +137,12 @@ export default function App() {
         showNotice(txt || `Tool ${name} failed`);
         return null;
       }
-      const sc = res.structuredContent as { state?: StudioState; skills?: SkillEntry[] } | undefined;
+      const sc = res.structuredContent as
+        | { state?: StudioState; skills?: SkillEntry[]; workspaceUsage?: WorkspaceBucketUsage[] }
+        | undefined;
       if (sc?.state) setStudioState(sc.state);
       if (sc?.skills) setSkills(sc.skills);
+      if (sc?.workspaceUsage) setWorkspaceUsage(sc.workspaceUsage);
       return sc ?? {};
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -162,6 +176,26 @@ export default function App() {
       </div>
     );
   }
+
+  const handleRevealFinder = async (relPath: string, isDir?: boolean) => {
+    const res = await callToolAndSync("app_reveal_in_finder", {
+      relPath,
+      ...(isDir ? { isDir: true, createIfMissing: true } : {}),
+    });
+    if (res) showNotice(`Opened ${relPath === "." ? studioState.activeWorkspace : relPath} in Finder`);
+  };
+
+  const handleCleanWorkspace = async (targets: WorkspaceCleanupBucketId[]) => {
+    const res = (await callToolAndSync("app_clean_workspace", {
+      targets,
+      pruneEmptyProjects: true,
+    })) as { freedBytes?: number; removedCount?: number } | null;
+    if (res) {
+      showNotice(
+        `Reset workspace: removed ${res.removedCount ?? 0} item(s), freed ${formatBytesClient(res.freedBytes)}.`,
+      );
+    }
+  };
 
   const project: ProjectRecord | undefined = studioState.projects[studioState.activeProjectId];
   const openNotesCount = project ? project.annotations.filter((a) => !a.resolved).length : 0;
@@ -300,9 +334,65 @@ export default function App() {
 
       <main className="studio-main">
         {!project ? (
-          <div className="surface-block">
-            No projects found in <span className="path-text">{studioState.activeWorkspace}</span>. Click{" "}
-            <strong>+</strong> above to start a project.
+          <div className="stack-lg">
+            <section className="surface-block stack-md">
+              <div className="section-header" style={{ marginBottom: 0 }}>
+                <h2 className="section-heading">Workspace is fresh and ready</h2>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => handleRevealFinder(".", true)}
+                  title="Open workspace folder in Finder"
+                >
+                  <FolderOpen size={13} /> Open folder
+                </button>
+              </div>
+              <div className="body-muted">
+                Active workspace: <span className="path-text">{studioState.activeWorkspace}</span>
+              </div>
+              <div className="row">
+                <input
+                  className="input"
+                  style={{ flex: "1 1 180px" }}
+                  placeholder="New project name (e.g. rag_agents)"
+                  value={emptyProjName}
+                  onChange={(e) => setEmptyProjName(e.target.value)}
+                />
+                <select
+                  className="select select-compact"
+                  value={emptyProjMode}
+                  onChange={(e) => setEmptyProjMode(Number(e.target.value) as VideoModeId)}
+                >
+                  {VIDEO_MODES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.short} · {m.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    const name = emptyProjName.trim() || `project_${Date.now().toString(36)}`;
+                    await callToolAndSync("app_create_project", {
+                      id: name,
+                      title: name,
+                      mode: emptyProjMode,
+                    });
+                    setEmptyProjName("");
+                  }}
+                >
+                  <Plus size={14} /> Start new project
+                </button>
+              </div>
+            </section>
+
+            {workspaceUsage.some((u) => u.fileCount > 0 || u.bytes > 0) && (
+              <section className="surface-block stack-md">
+                <WorkspaceResetPanel
+                  usage={workspaceUsage}
+                  onCleanWorkspace={handleCleanWorkspace}
+                />
+              </section>
+            )}
           </div>
         ) : studioState.activeTab === "ingest" ? (
           <IngestTab
@@ -312,6 +402,7 @@ export default function App() {
             mediaToken={mediaToken}
             project={project}
             skills={skills}
+            workspaceUsage={workspaceUsage}
             executionMode={studioState.executionMode}
             modelProfile={studioState.modelProfile}
             onRefreshBootstrap={() => fetchBootstrap()}
@@ -344,13 +435,7 @@ export default function App() {
               });
               if (res) showNotice(`Deleted ${relPath}`);
             }}
-            onRevealFinder={async (relPath, isDir) => {
-              const res = await callToolAndSync("app_reveal_in_finder", {
-                relPath,
-                ...(isDir ? { isDir: true, createIfMissing: true } : {}),
-              });
-              if (res) showNotice(`Opened ${relPath} in Finder`);
-            }}
+            onRevealFinder={handleRevealFinder}
             onCleanScratch={async (mode) => {
               const res = (await callToolAndSync("app_clean_scratch", {
                 projectId: project.id,
@@ -361,6 +446,7 @@ export default function App() {
                 showNotice(`Cleaned ${res.removedCount ?? 0} scratch item(s), freed ${mb} MB.`);
               }
             }}
+            onCleanWorkspace={handleCleanWorkspace}
             onWatchFile={(relPath) => {
               callToolAndSync("app_select_project", {
                 projectId: project.id,

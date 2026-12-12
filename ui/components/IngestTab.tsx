@@ -7,6 +7,7 @@ import {
   FolderTree,
   Play,
   RefreshCw,
+  RotateCcw,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -17,8 +18,11 @@ import type {
   ProjectRecord,
   SkillEntry,
   VideoModeId,
+  WorkspaceBucketUsage,
+  WorkspaceCleanupBucketId,
 } from "../types";
-import { VIDEO_MODES, buildAgentBrief, dispatchToAgent } from "../utils";
+import { VIDEO_MODES, buildAgentBrief, dispatchToAgent, formatBytesClient } from "../utils";
+import { WorkspaceResetPanel } from "./WorkspaceResetPanel";
 
 interface IngestTabProps {
   app: App | null;
@@ -27,6 +31,7 @@ interface IngestTabProps {
   mediaToken: string;
   project: ProjectRecord;
   skills: SkillEntry[];
+  workspaceUsage: WorkspaceBucketUsage[];
   executionMode: ExecutionMode;
   modelProfile: ModelProfile;
   onRefreshBootstrap: () => Promise<void>;
@@ -36,6 +41,7 @@ interface IngestTabProps {
   onDeleteAsset: (relPath: string) => Promise<void>;
   onRevealFinder: (relPath: string, isDir?: boolean) => Promise<void>;
   onCleanScratch: (mode: "caches" | "all") => Promise<void>;
+  onCleanWorkspace: (targets: WorkspaceCleanupBucketId[]) => Promise<void>;
   onWatchFile: (relPath: string) => void;
   onNotice: (msg: string) => void;
 }
@@ -66,6 +72,7 @@ export const IngestTab: React.FC<IngestTabProps> = ({
   mediaToken,
   project,
   skills,
+  workspaceUsage,
   executionMode,
   modelProfile,
   onRefreshBootstrap,
@@ -75,6 +82,7 @@ export const IngestTab: React.FC<IngestTabProps> = ({
   onDeleteAsset,
   onRevealFinder,
   onCleanScratch,
+  onCleanWorkspace,
   onWatchFile,
   onNotice,
 }) => {
@@ -83,6 +91,7 @@ export const IngestTab: React.FC<IngestTabProps> = ({
   const [uploadState, setUploadState] = useState<{ name: string; pct: number; speedMbps: string } | null>(null);
   const [showLocalImport, setShowLocalImport] = useState(false);
   const [showRefGuide, setShowRefGuide] = useState(false);
+  const [showWorkspaceReset, setShowWorkspaceReset] = useState(false);
   const [localPath, setLocalPath] = useState("");
   const [localOp, setLocalOp] = useState<"copy" | "move">("copy");
   const [busy, setBusy] = useState(false);
@@ -90,6 +99,11 @@ export const IngestTab: React.FC<IngestTabProps> = ({
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
   const [confirmCleanScratch, setConfirmCleanScratch] = useState<"caches" | "all" | null>(null);
+
+  const defaultCleanBytes = useMemo(
+    () => workspaceUsage.filter((u) => u.defaultSelected).reduce((acc, u) => acc + u.bytes, 0),
+    [workspaceUsage],
+  );
 
   const uploadSingleFile = (file: File) =>
     new Promise<void>((resolve) => {
@@ -436,8 +450,28 @@ export const IngestTab: React.FC<IngestTabProps> = ({
             >
               <RefreshCw size={12} /> {busy ? "Probing..." : "Audit streams"}
             </button>
+
+            <button
+              className={`btn btn-sm ${showWorkspaceReset ? "btn-primary" : ""}`}
+              onClick={() => setShowWorkspaceReset((v) => !v)}
+              title="Reset workspace folders (raw footage, exports, scratch & temp caches) on demand"
+            >
+              <RotateCcw size={12} /> Reset workspace
+              {defaultCleanBytes > 0 ? ` (${formatBytesClient(defaultCleanBytes)})` : ""}
+            </button>
           </div>
         </div>
+
+        {showWorkspaceReset && (
+          <WorkspaceResetPanel
+            usage={workspaceUsage}
+            onCleanWorkspace={async (targets) => {
+              await onCleanWorkspace(targets);
+              setShowWorkspaceReset(false);
+            }}
+            onClose={() => setShowWorkspaceReset(false)}
+          />
+        )}
 
         {(project.scratchSizeBytes ?? 0) > 0 && (
           <div

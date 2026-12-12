@@ -577,6 +577,261 @@ function discoverAndSyncProjects(draft) {
     }
   }
 }
+var ROOT_MEDIA_RE = /\.(mp4|mov|mkv|webm|mp3|wav|m4a|aac)$/i;
+var CLEAN_SKELETON_DIRS = [
+  "raw_footage",
+  "export",
+  "export/thumbnails",
+  "scratch",
+  "reference",
+  "prompts",
+  "tmp"
+];
+var DS_STORE_DIRS = [".", "raw_footage", "export", "scratch", "reference", "assets", "prompts", "tmp"];
+function measureDirUsage(absDir) {
+  if (!fs2.existsSync(absDir)) return { bytes: 0, fileCount: 0 };
+  let bytes = 0;
+  let fileCount = 0;
+  let entries;
+  try {
+    entries = fs2.readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return { bytes: 0, fileCount: 0 };
+  }
+  for (const e of entries) {
+    if (e.name === ".DS_Store") continue;
+    const p = path2.join(absDir, e.name);
+    if (e.isDirectory()) {
+      const sub = measureDirUsage(p);
+      bytes += sub.bytes;
+      fileCount += sub.fileCount;
+    } else if (e.isFile() || e.isSymbolicLink()) {
+      fileCount++;
+      try {
+        bytes += fs2.lstatSync(p).size;
+      } catch {
+      }
+    }
+  }
+  return { bytes, fileCount };
+}
+function listStrayRootMedia(workspaceRoot) {
+  if (!fs2.existsSync(workspaceRoot)) return [];
+  try {
+    return fs2.readdirSync(workspaceRoot, { withFileTypes: true }).filter((e) => e.isFile() && ROOT_MEDIA_RE.test(e.name)).map((e) => path2.join(workspaceRoot, e.name));
+  } catch {
+    return [];
+  }
+}
+function listDsStoreFiles(workspaceRoot) {
+  const out = [];
+  for (const rel of DS_STORE_DIRS) {
+    const dir = rel === "." ? workspaceRoot : resolveSafePath(workspaceRoot, rel);
+    if (!dir) continue;
+    const ds = path2.join(dir, ".DS_Store");
+    if (fs2.existsSync(ds)) out.push(ds);
+  }
+  return out;
+}
+function getWorkspaceCleanupUsage(workspaceRoot) {
+  const safeMeasure = (rel) => {
+    const abs = resolveSafePath(workspaceRoot, rel);
+    return abs ? measureDirUsage(abs) : { bytes: 0, fileCount: 0 };
+  };
+  const scratch = safeMeasure("scratch");
+  const raw = safeMeasure("raw_footage");
+  const exp = safeMeasure("export");
+  const tmpUsage = safeMeasure("tmp");
+  const pycache = safeMeasure("scripts/__pycache__");
+  const rootMedia = listStrayRootMedia(workspaceRoot);
+  const rootMediaBytes = rootMedia.reduce((acc, p) => acc + (fs2.existsSync(p) ? fs2.statSync(p).size : 0), 0);
+  const refs = safeMeasure("reference");
+  const prompts = safeMeasure("prompts");
+  return [
+    {
+      id: "scratch",
+      label: "Scratch & build caches",
+      pathHint: "scratch/*",
+      bytes: scratch.bytes,
+      fileCount: scratch.fileCount,
+      defaultSelected: true
+    },
+    {
+      id: "raw_footage",
+      label: "Raw footage clips",
+      pathHint: "raw_footage/*",
+      bytes: raw.bytes,
+      fileCount: raw.fileCount,
+      defaultSelected: true
+    },
+    {
+      id: "export",
+      label: "Exported videos, previews & storyboards",
+      pathHint: "export/*",
+      bytes: exp.bytes,
+      fileCount: exp.fileCount,
+      defaultSelected: true
+    },
+    {
+      id: "temp_misc",
+      label: "Temp files, Python caches & stray root media",
+      pathHint: "tmp/*, scripts/__pycache__, root *.mp3/*.mp4",
+      bytes: tmpUsage.bytes + pycache.bytes + rootMediaBytes,
+      fileCount: tmpUsage.fileCount + pycache.fileCount + rootMedia.length,
+      defaultSelected: true
+    },
+    {
+      id: "reference",
+      label: "References & prompt drafts",
+      pathHint: "reference/*, prompts/*",
+      bytes: refs.bytes + prompts.bytes,
+      fileCount: refs.fileCount + prompts.fileCount,
+      defaultSelected: false
+    }
+  ];
+}
+function emptyDirectoryContents(absDir) {
+  if (!fs2.existsSync(absDir)) return { freedBytes: 0, removedCount: 0 };
+  let freedBytes = 0;
+  let removedCount = 0;
+  for (const entry of fs2.readdirSync(absDir, { withFileTypes: true })) {
+    const childAbs = path2.join(absDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = measureDirUsage(childAbs);
+      freedBytes += sub.bytes;
+      removedCount += Math.max(1, sub.fileCount);
+    } else if (entry.name !== ".DS_Store") {
+      try {
+        freedBytes += fs2.lstatSync(childAbs).size;
+      } catch {
+      }
+      removedCount++;
+    }
+    fs2.rmSync(childAbs, { recursive: true, force: true });
+  }
+  return { freedBytes, removedCount };
+}
+function cleanWorkspaceBuckets(workspaceRoot, targets, draft, pruneEmptyProjects = true) {
+  let freedBytes = 0;
+  let removedCount = 0;
+  const targetSet = new Set(targets);
+  const wipeRelDir = (relDir) => {
+    const abs = resolveSafePath(workspaceRoot, relDir);
+    if (!abs) return;
+    const res = emptyDirectoryContents(abs);
+    freedBytes += res.freedBytes;
+    removedCount += res.removedCount;
+  };
+  if (targetSet.has("scratch")) wipeRelDir("scratch");
+  if (targetSet.has("raw_footage")) wipeRelDir("raw_footage");
+  if (targetSet.has("export")) wipeRelDir("export");
+  if (targetSet.has("reference")) {
+    wipeRelDir("reference");
+    wipeRelDir("prompts");
+  }
+  if (targetSet.has("temp_misc")) {
+    wipeRelDir("tmp");
+    const pycacheAbs = resolveSafePath(workspaceRoot, "scripts/__pycache__");
+    if (pycacheAbs && fs2.existsSync(pycacheAbs)) {
+      const sub = measureDirUsage(pycacheAbs);
+      freedBytes += sub.bytes;
+      removedCount += Math.max(1, sub.fileCount);
+      fs2.rmSync(pycacheAbs, { recursive: true, force: true });
+    }
+    for (const mediaAbs of listStrayRootMedia(workspaceRoot)) {
+      try {
+        freedBytes += fs2.statSync(mediaAbs).size;
+        fs2.unlinkSync(mediaAbs);
+        removedCount++;
+      } catch {
+      }
+    }
+    for (const dsAbs of listDsStoreFiles(workspaceRoot)) {
+      try {
+        fs2.unlinkSync(dsAbs);
+      } catch {
+      }
+    }
+  }
+  for (const relDir of CLEAN_SKELETON_DIRS) {
+    const abs = resolveSafePath(workspaceRoot, relDir);
+    if (abs) fs2.mkdirSync(abs, { recursive: true });
+  }
+  if (draft.activeVideoPath) {
+    const abs = resolveSafePath(workspaceRoot, draft.activeVideoPath);
+    if (!abs || !fs2.existsSync(abs)) draft.activeVideoPath = void 0;
+  }
+  if (draft.compareVideoPath) {
+    const abs = resolveSafePath(workspaceRoot, draft.compareVideoPath);
+    if (!abs || !fs2.existsSync(abs)) draft.compareVideoPath = void 0;
+  }
+  if (draft.activeStoryboardPath) {
+    const abs = resolveSafePath(workspaceRoot, draft.activeStoryboardPath);
+    if (!abs || !fs2.existsSync(abs)) draft.activeStoryboardPath = void 0;
+  }
+  const existsRel = (rel) => {
+    const abs = resolveSafePath(workspaceRoot, rel);
+    return Boolean(abs && fs2.existsSync(abs));
+  };
+  for (const p of Object.values(draft.projects)) {
+    p.rawFiles = p.rawFiles.filter(existsRel);
+    p.colorSyncFiles = p.colorSyncFiles.filter(existsRel);
+    p.masterVideos = p.masterVideos.filter(existsRel);
+    p.previewVideos = p.previewVideos.filter(existsRel);
+    p.storyboards = p.storyboards.filter((s) => existsRel(s.htmlPath));
+    p.thumbnails = p.thumbnails.filter(existsRel);
+    p.svgAssets = p.svgAssets.filter(existsRel);
+    p.contactSheets = p.contactSheets.filter(existsRel);
+    p.scratchDirRel = p.scratchDirRel && existsRel(p.scratchDirRel) ? p.scratchDirRel : void 0;
+    if (!p.scratchDirRel) p.scratchSizeBytes = 0;
+    p.offsetsPath = p.offsetsPath && existsRel(p.offsetsPath) ? p.offsetsPath : void 0;
+    p.rendererHtmlPath = p.rendererHtmlPath && existsRel(p.rendererHtmlPath) ? p.rendererHtmlPath : void 0;
+    for (const k of Object.keys(p.probes)) {
+      if (!existsRel(k)) delete p.probes[k];
+    }
+    if (p.publishMeta.selectedThumbnailPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.selectedThumbnailPath);
+      if (!abs || !fs2.existsSync(abs)) p.publishMeta.selectedThumbnailPath = void 0;
+    }
+    if (p.publishMeta.layeredSvgPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.layeredSvgPath);
+      if (!abs || !fs2.existsSync(abs)) p.publishMeta.layeredSvgPath = void 0;
+    }
+    if (p.publishMeta.speakerRefPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.speakerRefPath);
+      if (!abs || !fs2.existsSync(abs)) p.publishMeta.speakerRefPath = void 0;
+    }
+    if (p.publishMeta.brollRefPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.brollRefPath);
+      if (!abs || !fs2.existsSync(abs)) p.publishMeta.brollRefPath = void 0;
+    }
+    if (p.publishMeta.maskPngPath) {
+      const abs = resolveSafePath(workspaceRoot, p.publishMeta.maskPngPath);
+      if (!abs || !fs2.existsSync(abs)) p.publishMeta.maskPngPath = void 0;
+    }
+  }
+  discoverAndSyncProjects(draft);
+  const removedProjects = [];
+  if (pruneEmptyProjects) {
+    for (const [pid, p] of Object.entries(draft.projects)) {
+      const hasProjectArtifacts = p.rawFiles.length > 0 || p.colorSyncFiles.length > 0 || p.masterVideos.length > 0 || p.previewVideos.length > 0 || p.storyboards.length > 0 || p.thumbnails.length > 0 || p.svgAssets.length > 0 || p.contactSheets.length > 0 || Boolean(p.scratchDirRel);
+      if (!hasProjectArtifacts) {
+        delete draft.projects[pid];
+        removedProjects.push(pid);
+      }
+    }
+    if (!draft.projects[draft.activeProjectId]) {
+      const remaining = Object.keys(draft.projects);
+      draft.activeProjectId = remaining[0] ?? "";
+    }
+  }
+  return {
+    freedBytes,
+    removedCount,
+    removedProjects,
+    workspaceUsage: getWorkspaceCleanupUsage(workspaceRoot)
+  };
+}
 function mapRawToEdit(rawSec, segments) {
   if (!segments.length) return rawSec;
   for (const s of segments) {
@@ -2088,9 +2343,11 @@ async function main() {
         discoverAndSyncProjects(draft);
       });
       const skills = discoverAllSkills(state.activeWorkspace, args.includePluginSkills ?? true);
+      const workspaceUsage = getWorkspaceCleanupUsage(state.activeWorkspace);
       const data = {
         state,
         skills,
+        workspaceUsage,
         mediaBaseUrl: media.baseUrl,
         mediaToken: media.token
       };
@@ -2119,7 +2376,8 @@ async function main() {
       });
       media.resetWatchers(resolved);
       const skills = discoverAllSkills(resolved, true);
-      return makeTextResult("ok", { state, skills });
+      const workspaceUsage = getWorkspaceCleanupUsage(resolved);
+      return makeTextResult("ok", { state, skills, workspaceUsage });
     }
   );
   registerAppTool(
@@ -2875,7 +3133,8 @@ async function main() {
         discoverAndSyncProjects(draft);
       });
       media.broadcastEvent("workspace_changed", { deleted: cleanRel });
-      return makeTextResult("ok", { state, deleted: cleanRel });
+      const workspaceUsage = getWorkspaceCleanupUsage(root);
+      return makeTextResult("ok", { state, deleted: cleanRel, workspaceUsage });
     }
   );
   registerAppTool(
@@ -2943,7 +3202,42 @@ async function main() {
       const state = store.update((draft) => {
         discoverAndSyncProjects(draft);
       });
-      return makeTextResult("ok", { state, freedBytes, removedCount });
+      const workspaceUsage = getWorkspaceCleanupUsage(root);
+      return makeTextResult("ok", { state, freedBytes, removedCount, workspaceUsage });
+    }
+  );
+  registerAppTool(
+    server,
+    "app_clean_workspace",
+    {
+      description: "Safely clear selected workspace data buckets (scratch, raw_footage, export, temp_misc, reference) while preserving plugin files, skills, reusable scripts, fonts, audio SFX, styles, and templates.",
+      inputSchema: {
+        targets: z.array(z.enum(["scratch", "raw_footage", "export", "temp_misc", "reference"])).min(1),
+        pruneEmptyProjects: z.boolean().optional()
+      },
+      _meta: appMeta
+    },
+    async (args) => {
+      const root = store.getState().activeWorkspace;
+      let resultData = {
+        freedBytes: 0,
+        removedCount: 0,
+        removedProjects: [],
+        workspaceUsage: []
+      };
+      const state = store.update((draft) => {
+        resultData = cleanWorkspaceBuckets(
+          root,
+          args.targets,
+          draft,
+          args.pruneEmptyProjects ?? true
+        );
+      });
+      media.broadcastEvent("workspace_changed", { cleanedWorkspace: args.targets });
+      return makeTextResult("ok", {
+        state,
+        ...resultData
+      });
     }
   );
   const shutdown = async () => {
