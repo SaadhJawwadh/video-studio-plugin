@@ -34,6 +34,8 @@ import type {
 import {
   cleanWorkspaceBuckets,
   discoverAndSyncProjects,
+  ensureWorkspaceStructure,
+  expandHomeDir,
   getWorkspaceCleanupUsage,
   loadProjectTimeline,
   mapEditToRaw,
@@ -45,8 +47,34 @@ import {
 const execFileAsync = promisify(execFile);
 
 const APP_URI = "ui://video-studio/app.html";
-const DEFAULT_WORKSPACE =
-  process.env.VIDEO_STUDIO_DEFAULT_WORKSPACE || "/Users/saadhjawwadh/Documents/AI Editor";
+
+function isVideoWorkspaceDir(dirPath: string): boolean {
+  return (
+    fs.existsSync(dirPath) &&
+    fs.existsSync(path.join(dirPath, "raw_footage")) &&
+    fs.existsSync(path.join(dirPath, "export"))
+  );
+}
+
+function resolveDefaultWorkspace(): string {
+  if (process.env.VIDEO_STUDIO_DEFAULT_WORKSPACE?.trim()) {
+    return expandHomeDir(process.env.VIDEO_STUDIO_DEFAULT_WORKSPACE);
+  }
+  try {
+    const serverRealPath = fs.realpathSync(fileURLToPath(import.meta.url));
+    const pluginParent = path.resolve(path.dirname(serverRealPath), "..", "..");
+    if (isVideoWorkspaceDir(pluginParent)) return pluginParent;
+  } catch {
+    // ignore realpath errors
+  }
+  const cwd = process.cwd();
+  if (cwd && cwd !== path.parse(cwd).root && cwd !== os.homedir() && isVideoWorkspaceDir(cwd)) {
+    return cwd;
+  }
+  return path.join(os.homedir(), "VideoStudioWorkspace");
+}
+
+const DEFAULT_WORKSPACE = resolveDefaultWorkspace();
 const ALLOWED_ASSET_ROOTS = [
   "raw_footage/",
   "assets/",
@@ -96,11 +124,12 @@ async function main() {
   const { dataDir } = parseArgs();
   const store = new StateStore(dataDir, DEFAULT_WORKSPACE);
 
-  // Initial project scan
+  // Initial folder scaffolding & project scan
   store.update((draft) => {
-    if (!fs.existsSync(draft.activeWorkspace) && fs.existsSync(DEFAULT_WORKSPACE)) {
+    if (!fs.existsSync(draft.activeWorkspace)) {
       draft.activeWorkspace = DEFAULT_WORKSPACE;
     }
+    ensureWorkspaceStructure(draft.activeWorkspace);
     discoverAndSyncProjects(draft);
   });
 
@@ -168,10 +197,10 @@ async function main() {
     {
       title: "Video Studio",
       description:
-        "Open or update Saadh's interactive Video Studio panel (side pane or full-page sidebar). All arguments are optional; empty input opens the current workspace and active video project.",
+        "Open or update the interactive Video Studio panel (side pane or full-page sidebar). All arguments are optional; empty input opens the active workspace and automatically scaffolds missing video folders.",
       inputSchema: {
-        workspacePath: z.string().optional().describe("Absolute workspace path containing raw_footage/, export/, scratch/"),
-        projectId: z.string().optional().describe("Project ID to focus (e.g., ds_lifecycle, ml_types, edharkaga)"),
+        workspacePath: z.string().optional().describe("Workspace path (created with standard folders if missing)"),
+        projectId: z.string().optional().describe("Project ID to focus"),
         tab: z
           .enum(["ingest", "watch", "storyboard", "qc", "publish"])
           .optional()
@@ -192,9 +221,13 @@ async function main() {
     },
     async (args) => {
       const next = store.update((draft) => {
-        if (args.workspacePath && fs.existsSync(args.workspacePath)) {
-          draft.activeWorkspace = path.resolve(args.workspacePath);
-          media.resetWatchers(draft.activeWorkspace);
+        if (args.workspacePath?.trim()) {
+          const resolved = expandHomeDir(args.workspacePath);
+          ensureWorkspaceStructure(resolved);
+          draft.activeWorkspace = resolved;
+          media.resetWatchers(resolved);
+        } else {
+          ensureWorkspaceStructure(draft.activeWorkspace);
         }
         discoverAndSyncProjects(draft);
         if (args.projectId && draft.projects[args.projectId]) {
@@ -563,10 +596,8 @@ async function main() {
       _meta: appMeta,
     },
     async (args) => {
-      const resolved = path.resolve(args.workspacePath);
-      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-        return makeErrorResult(`Directory does not exist: ${resolved}`);
-      }
+      const resolved = expandHomeDir(args.workspacePath);
+      const createdDirs = ensureWorkspaceStructure(resolved);
       const state = store.update((draft) => {
         draft.activeWorkspace = resolved;
         draft.activeProjectId = "";
@@ -577,7 +608,7 @@ async function main() {
       media.resetWatchers(resolved);
       const skills = discoverAllSkills(resolved, true);
       const workspaceUsage = getWorkspaceCleanupUsage(resolved);
-      return makeTextResult("ok", { state, skills, workspaceUsage });
+      return makeTextResult("ok", { state, skills, workspaceUsage, createdDirs });
     },
   );
 
@@ -633,10 +664,19 @@ async function main() {
     },
     async (args) => {
       const cleanId = args.id.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || `proj_${Date.now()}`;
+      const curRoot = store.getState().activeWorkspace;
+      const detectedWorkflowSkills = discoverAllSkills(curRoot, true)
+        .filter((s) => /video-creation-workflow/i.test(s.id))
+        .map((s) => s.id);
       const state = store.update((draft) => {
         const mode = (args.mode as VideoModeId) || 1;
         if (!draft.projects[cleanId]) {
-          draft.projects[cleanId] = createEmptyProject(cleanId, args.title || cleanId, mode);
+          draft.projects[cleanId] = createEmptyProject(
+            cleanId,
+            args.title || cleanId,
+            mode,
+            detectedWorkflowSkills,
+          );
         }
         draft.activeProjectId = cleanId;
         draft.activeTab = "ingest";
@@ -813,7 +853,7 @@ async function main() {
       _meta: appMeta,
     },
     async (args) => {
-      const src = path.resolve(args.sourceAbsPath.trim());
+      const src = expandHomeDir(args.sourceAbsPath);
       if (!fs.existsSync(src) || !fs.statSync(src).isFile()) {
         return makeErrorResult(`Source file not found: ${src}`);
       }
@@ -1101,11 +1141,25 @@ async function main() {
     },
   );
 
+  const openInFileManager = async (absTarget: string, selectFile: boolean) => {
+    if (process.platform === "darwin") {
+      await execFileAsync("open", selectFile ? ["-R", absTarget] : [absTarget], { timeout: 5000 });
+    } else if (process.platform === "win32") {
+      await execFileAsync("explorer.exe", selectFile ? [`/select,${absTarget}`] : [absTarget], {
+        timeout: 5000,
+      });
+    } else {
+      await execFileAsync("xdg-open", [selectFile ? path.dirname(absTarget) : absTarget], {
+        timeout: 5000,
+      });
+    }
+  };
+
   registerAppTool(
     server,
     "app_reveal_in_finder",
     {
-      description: "Reveal a workspace file or open a workspace folder in macOS Finder.",
+      description: "Reveal a workspace file or open a workspace folder in the system file manager.",
       inputSchema: {
         relPath: z.string(),
         isDir: z.boolean().optional(),
@@ -1129,20 +1183,20 @@ async function main() {
           }
         }
         try {
-          await execFileAsync("open", [abs], { timeout: 5000 });
+          await openInFileManager(abs, false);
           return makeTextResult("ok", { revealed: abs, isDir: true });
         } catch (err) {
-          return makeErrorResult(`Finder reveal failed: ${err instanceof Error ? err.message : String(err)}`);
+          return makeErrorResult(`File manager open failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
       if (!fs.existsSync(abs)) {
         return makeErrorResult(`File not found in workspace: ${args.relPath}`);
       }
       try {
-        await execFileAsync("open", ["-R", abs], { timeout: 5000 });
+        await openInFileManager(abs, true);
         return makeTextResult("ok", { revealed: abs });
       } catch (err) {
-        return makeErrorResult(`Finder reveal failed: ${err instanceof Error ? err.message : String(err)}`);
+        return makeErrorResult(`File manager reveal failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     },
   );

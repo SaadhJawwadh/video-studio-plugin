@@ -3,12 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Antigravity Video Studio MCP App plugin for Saadh's video creation workflow",
+  "description": "Universal Antigravity Video Studio MCP App plugin for end-to-end video editing workflows",
   "scripts": {
     "build:ui": "vite build",
     "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.mjs --packages=external",
     "build": "npm run build:ui && npm run build:server",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "install:plugin": "node scripts/install.mjs",
+    "init-workspace": "node scripts/install.mjs --workspace-only"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",

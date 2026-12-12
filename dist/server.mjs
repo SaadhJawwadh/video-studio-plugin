@@ -1,7 +1,7 @@
 // server/index.ts
 import { execFile as execFile4 } from "node:child_process";
 import fs6 from "node:fs";
-import os2 from "node:os";
+import os3 from "node:os";
 import path5 from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify as promisify4 } from "node:util";
@@ -25,6 +25,7 @@ import { promisify as promisify2 } from "node:util";
 // server/workspace.ts
 import { execFile } from "node:child_process";
 import fs2 from "node:fs";
+import os from "node:os";
 import path2 from "node:path";
 import { promisify } from "node:util";
 
@@ -32,12 +33,12 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 var MODE_SKILL_DEFAULTS = {
-  1: ["saadhs-video-creation-workflow", "gemini-frontend-design", "visual-explainer-mastery"],
-  2: ["saadhs-video-creation-workflow", "gemini-frontend-design", "visual-explainer-mastery", "unslop"],
-  3: ["saadhs-video-creation-workflow", "lemo-opuscar", "reanimate", "visual-explainer-mastery"],
-  4: ["saadhs-video-creation-workflow", "visual-explainer-mastery", "comic-explainer-pipeline"],
-  5: ["saadhs-video-creation-workflow", "instagram-edits-automation", "reanimate"],
-  6: ["saadhs-video-creation-workflow", "opus-video-skills", "unslop"]
+  1: ["gemini-frontend-design", "visual-explainer-mastery"],
+  2: ["gemini-frontend-design", "visual-explainer-mastery", "unslop"],
+  3: ["lemo-opuscar", "reanimate", "visual-explainer-mastery"],
+  4: ["visual-explainer-mastery", "comic-explainer-pipeline"],
+  5: ["instagram-edits-automation", "reanimate"],
+  6: ["opus-video-skills", "unslop"]
 };
 var BUILTIN_PRESETS = [
   {
@@ -83,7 +84,7 @@ var BUILTIN_PRESETS = [
     builtIn: true
   }
 ];
-function createEmptyProject(id, title, mode = 1) {
+function createEmptyProject(id, title, mode = 1, extraDefaultSkills = []) {
   return {
     id,
     title,
@@ -99,7 +100,7 @@ function createEmptyProject(id, title, mode = 1) {
     thumbnails: [],
     svgAssets: [],
     contactSheets: [],
-    selectedSkills: [...MODE_SKILL_DEFAULTS[mode]],
+    selectedSkills: Array.from(/* @__PURE__ */ new Set([...extraDefaultSkills, ...MODE_SKILL_DEFAULTS[mode]])),
     pipelineStage: "idle",
     pipelineProgress: 0,
     pipelineStatus: "idle",
@@ -578,16 +579,47 @@ function discoverAndSyncProjects(draft) {
   }
 }
 var ROOT_MEDIA_RE = /\.(mp4|mov|mkv|webm|mp3|wav|m4a|aac)$/i;
-var CLEAN_SKELETON_DIRS = [
+var WORKSPACE_SKELETON_DIRS = [
   "raw_footage",
+  "assets/broll_clips",
+  "assets/audio",
+  "assets/graphics",
+  "assets/fonts",
+  "reference/style",
+  "reference/thumbnails",
+  "reference/scripts",
+  "prompts",
+  "styles",
+  "templates",
   "export",
   "export/thumbnails",
   "scratch",
-  "reference",
-  "prompts",
   "tmp"
 ];
 var DS_STORE_DIRS = [".", "raw_footage", "export", "scratch", "reference", "assets", "prompts", "tmp"];
+function expandHomeDir(inputPath) {
+  const trimmed = inputPath.trim();
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return path2.resolve(os.homedir(), trimmed.slice(2));
+  }
+  return path2.resolve(trimmed);
+}
+function ensureWorkspaceStructure(workspaceRoot) {
+  const created = [];
+  if (!fs2.existsSync(workspaceRoot)) {
+    fs2.mkdirSync(workspaceRoot, { recursive: true });
+    created.push(".");
+  }
+  for (const relDir of WORKSPACE_SKELETON_DIRS) {
+    const abs = resolveSafePath(workspaceRoot, relDir);
+    if (abs && !fs2.existsSync(abs)) {
+      fs2.mkdirSync(abs, { recursive: true });
+      created.push(relDir);
+    }
+  }
+  return created;
+}
 function measureDirUsage(absDir) {
   if (!fs2.existsSync(absDir)) return { bytes: 0, fileCount: 0 };
   let bytes = 0;
@@ -753,10 +785,7 @@ function cleanWorkspaceBuckets(workspaceRoot, targets, draft, pruneEmptyProjects
       }
     }
   }
-  for (const relDir of CLEAN_SKELETON_DIRS) {
-    const abs = resolveSafePath(workspaceRoot, relDir);
-    if (abs) fs2.mkdirSync(abs, { recursive: true });
-  }
+  ensureWorkspaceStructure(workspaceRoot);
   if (draft.activeVideoPath) {
     const abs = resolveSafePath(workspaceRoot, draft.activeVideoPath);
     if (!abs || !fs2.existsSync(abs)) draft.activeVideoPath = void 0;
@@ -1743,7 +1772,7 @@ async function runQuickQcAudit(workspaceRoot, videoRelPath) {
 
 // server/skills.ts
 import fs5 from "node:fs";
-import os from "node:os";
+import os2 from "node:os";
 import path4 from "node:path";
 function parseFrontmatter(mdText) {
   if (!mdText.startsWith("---")) return {};
@@ -1864,12 +1893,12 @@ function discoverAllSkills(workspaceRoot, includePlugins = true) {
       if (!byId.has(s.id)) byId.set(s.id, s);
     }
   }
-  const globalSkillsDir = path4.join(os.homedir(), ".gemini", "config", "skills");
+  const globalSkillsDir = path4.join(os2.homedir(), ".gemini", "config", "skills");
   for (const s of scanSkillRoot(globalSkillsDir, "global")) {
     if (!byId.has(s.id)) byId.set(s.id, s);
   }
   if (includePlugins) {
-    const pluginsDir = path4.join(os.homedir(), ".gemini", "config", "plugins");
+    const pluginsDir = path4.join(os2.homedir(), ".gemini", "config", "plugins");
     if (fs5.existsSync(pluginsDir)) {
       try {
         for (const pEntry of fs5.readdirSync(pluginsDir, { withFileTypes: true })) {
@@ -1896,7 +1925,26 @@ function discoverAllSkills(workspaceRoot, includePlugins = true) {
 // server/index.ts
 var execFileAsync4 = promisify4(execFile4);
 var APP_URI = "ui://video-studio/app.html";
-var DEFAULT_WORKSPACE = process.env.VIDEO_STUDIO_DEFAULT_WORKSPACE || "/Users/saadhjawwadh/Documents/AI Editor";
+function isVideoWorkspaceDir(dirPath) {
+  return fs6.existsSync(dirPath) && fs6.existsSync(path5.join(dirPath, "raw_footage")) && fs6.existsSync(path5.join(dirPath, "export"));
+}
+function resolveDefaultWorkspace() {
+  if (process.env.VIDEO_STUDIO_DEFAULT_WORKSPACE?.trim()) {
+    return expandHomeDir(process.env.VIDEO_STUDIO_DEFAULT_WORKSPACE);
+  }
+  try {
+    const serverRealPath = fs6.realpathSync(fileURLToPath(import.meta.url));
+    const pluginParent = path5.resolve(path5.dirname(serverRealPath), "..", "..");
+    if (isVideoWorkspaceDir(pluginParent)) return pluginParent;
+  } catch {
+  }
+  const cwd = process.cwd();
+  if (cwd && cwd !== path5.parse(cwd).root && cwd !== os3.homedir() && isVideoWorkspaceDir(cwd)) {
+    return cwd;
+  }
+  return path5.join(os3.homedir(), "VideoStudioWorkspace");
+}
+var DEFAULT_WORKSPACE = resolveDefaultWorkspace();
 var ALLOWED_ASSET_ROOTS = [
   "raw_footage/",
   "assets/",
@@ -1908,7 +1956,7 @@ var ALLOWED_ASSET_ROOTS = [
   "export/"
 ];
 function parseArgs() {
-  let dataDir = process.env.PLUGIN_DATA || path5.join(os2.homedir(), ".gemini", "video-studio-data");
+  let dataDir = process.env.PLUGIN_DATA || path5.join(os3.homedir(), ".gemini", "video-studio-data");
   for (const arg of process.argv.slice(2)) {
     if (arg.startsWith("--data-dir=")) {
       dataDir = arg.slice("--data-dir=".length);
@@ -1941,9 +1989,10 @@ async function main() {
   const { dataDir } = parseArgs();
   const store = new StateStore(dataDir, DEFAULT_WORKSPACE);
   store.update((draft) => {
-    if (!fs6.existsSync(draft.activeWorkspace) && fs6.existsSync(DEFAULT_WORKSPACE)) {
+    if (!fs6.existsSync(draft.activeWorkspace)) {
       draft.activeWorkspace = DEFAULT_WORKSPACE;
     }
+    ensureWorkspaceStructure(draft.activeWorkspace);
     discoverAndSyncProjects(draft);
   });
   const preferredPort = Number(process.env.VIDEO_STUDIO_MEDIA_PORT) || 47821;
@@ -2000,10 +2049,10 @@ async function main() {
     "open_video_studio",
     {
       title: "Video Studio",
-      description: "Open or update Saadh's interactive Video Studio panel (side pane or full-page sidebar). All arguments are optional; empty input opens the current workspace and active video project.",
+      description: "Open or update the interactive Video Studio panel (side pane or full-page sidebar). All arguments are optional; empty input opens the active workspace and automatically scaffolds missing video folders.",
       inputSchema: {
-        workspacePath: z.string().optional().describe("Absolute workspace path containing raw_footage/, export/, scratch/"),
-        projectId: z.string().optional().describe("Project ID to focus (e.g., ds_lifecycle, ml_types, edharkaga)"),
+        workspacePath: z.string().optional().describe("Workspace path (created with standard folders if missing)"),
+        projectId: z.string().optional().describe("Project ID to focus"),
         tab: z.enum(["ingest", "watch", "storyboard", "qc", "publish"]).optional().describe("Tab to focus inside Video Studio"),
         videoPath: z.string().optional().describe("Workspace-relative path to video to load in Watch tab"),
         storyboardPath: z.string().optional().describe("Workspace-relative path to HTML storyboard"),
@@ -2021,9 +2070,13 @@ async function main() {
     },
     async (args) => {
       const next = store.update((draft) => {
-        if (args.workspacePath && fs6.existsSync(args.workspacePath)) {
-          draft.activeWorkspace = path5.resolve(args.workspacePath);
-          media.resetWatchers(draft.activeWorkspace);
+        if (args.workspacePath?.trim()) {
+          const resolved = expandHomeDir(args.workspacePath);
+          ensureWorkspaceStructure(resolved);
+          draft.activeWorkspace = resolved;
+          media.resetWatchers(resolved);
+        } else {
+          ensureWorkspaceStructure(draft.activeWorkspace);
         }
         discoverAndSyncProjects(draft);
         if (args.projectId && draft.projects[args.projectId]) {
@@ -2363,10 +2416,8 @@ async function main() {
       _meta: appMeta
     },
     async (args) => {
-      const resolved = path5.resolve(args.workspacePath);
-      if (!fs6.existsSync(resolved) || !fs6.statSync(resolved).isDirectory()) {
-        return makeErrorResult(`Directory does not exist: ${resolved}`);
-      }
+      const resolved = expandHomeDir(args.workspacePath);
+      const createdDirs = ensureWorkspaceStructure(resolved);
       const state = store.update((draft) => {
         draft.activeWorkspace = resolved;
         draft.activeProjectId = "";
@@ -2377,7 +2428,7 @@ async function main() {
       media.resetWatchers(resolved);
       const skills = discoverAllSkills(resolved, true);
       const workspaceUsage = getWorkspaceCleanupUsage(resolved);
-      return makeTextResult("ok", { state, skills, workspaceUsage });
+      return makeTextResult("ok", { state, skills, workspaceUsage, createdDirs });
     }
   );
   registerAppTool(
@@ -2426,10 +2477,17 @@ async function main() {
     },
     async (args) => {
       const cleanId = args.id.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || `proj_${Date.now()}`;
+      const curRoot = store.getState().activeWorkspace;
+      const detectedWorkflowSkills = discoverAllSkills(curRoot, true).filter((s) => /video-creation-workflow/i.test(s.id)).map((s) => s.id);
       const state = store.update((draft) => {
         const mode = args.mode || 1;
         if (!draft.projects[cleanId]) {
-          draft.projects[cleanId] = createEmptyProject(cleanId, args.title || cleanId, mode);
+          draft.projects[cleanId] = createEmptyProject(
+            cleanId,
+            args.title || cleanId,
+            mode,
+            detectedWorkflowSkills
+          );
         }
         draft.activeProjectId = cleanId;
         draft.activeTab = "ingest";
@@ -2595,7 +2653,7 @@ async function main() {
       _meta: appMeta
     },
     async (args) => {
-      const src = path5.resolve(args.sourceAbsPath.trim());
+      const src = expandHomeDir(args.sourceAbsPath);
       if (!fs6.existsSync(src) || !fs6.statSync(src).isFile()) {
         return makeErrorResult(`Source file not found: ${src}`);
       }
@@ -2866,11 +2924,24 @@ async function main() {
       return makeTextResult("ok", { storyboard: parsed });
     }
   );
+  const openInFileManager = async (absTarget, selectFile) => {
+    if (process.platform === "darwin") {
+      await execFileAsync4("open", selectFile ? ["-R", absTarget] : [absTarget], { timeout: 5e3 });
+    } else if (process.platform === "win32") {
+      await execFileAsync4("explorer.exe", selectFile ? [`/select,${absTarget}`] : [absTarget], {
+        timeout: 5e3
+      });
+    } else {
+      await execFileAsync4("xdg-open", [selectFile ? path5.dirname(absTarget) : absTarget], {
+        timeout: 5e3
+      });
+    }
+  };
   registerAppTool(
     server,
     "app_reveal_in_finder",
     {
-      description: "Reveal a workspace file or open a workspace folder in macOS Finder.",
+      description: "Reveal a workspace file or open a workspace folder in the system file manager.",
       inputSchema: {
         relPath: z.string(),
         isDir: z.boolean().optional(),
@@ -2894,20 +2965,20 @@ async function main() {
           }
         }
         try {
-          await execFileAsync4("open", [abs], { timeout: 5e3 });
+          await openInFileManager(abs, false);
           return makeTextResult("ok", { revealed: abs, isDir: true });
         } catch (err) {
-          return makeErrorResult(`Finder reveal failed: ${err instanceof Error ? err.message : String(err)}`);
+          return makeErrorResult(`File manager open failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
       if (!fs6.existsSync(abs)) {
         return makeErrorResult(`File not found in workspace: ${args.relPath}`);
       }
       try {
-        await execFileAsync4("open", ["-R", abs], { timeout: 5e3 });
+        await openInFileManager(abs, true);
         return makeTextResult("ok", { revealed: abs });
       } catch (err) {
-        return makeErrorResult(`Finder reveal failed: ${err instanceof Error ? err.message : String(err)}`);
+        return makeErrorResult(`File manager reveal failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   );

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createEmptyProject } from "./state.js";
@@ -461,16 +462,49 @@ export function discoverAndSyncProjects(draft: StudioState): void {
 }
 
 const ROOT_MEDIA_RE = /\.(mp4|mov|mkv|webm|mp3|wav|m4a|aac)$/i;
-const CLEAN_SKELETON_DIRS = [
+export const WORKSPACE_SKELETON_DIRS = [
   "raw_footage",
+  "assets/broll_clips",
+  "assets/audio",
+  "assets/graphics",
+  "assets/fonts",
+  "reference/style",
+  "reference/thumbnails",
+  "reference/scripts",
+  "prompts",
+  "styles",
+  "templates",
   "export",
   "export/thumbnails",
   "scratch",
-  "reference",
-  "prompts",
   "tmp",
 ];
 const DS_STORE_DIRS = [".", "raw_footage", "export", "scratch", "reference", "assets", "prompts", "tmp"];
+
+export function expandHomeDir(inputPath: string): string {
+  const trimmed = inputPath.trim();
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return path.resolve(os.homedir(), trimmed.slice(2));
+  }
+  return path.resolve(trimmed);
+}
+
+export function ensureWorkspaceStructure(workspaceRoot: string): string[] {
+  const created: string[] = [];
+  if (!fs.existsSync(workspaceRoot)) {
+    fs.mkdirSync(workspaceRoot, { recursive: true });
+    created.push(".");
+  }
+  for (const relDir of WORKSPACE_SKELETON_DIRS) {
+    const abs = resolveSafePath(workspaceRoot, relDir);
+    if (abs && !fs.existsSync(abs)) {
+      fs.mkdirSync(abs, { recursive: true });
+      created.push(relDir);
+    }
+  }
+  return created;
+}
 
 function measureDirUsage(absDir: string): { bytes: number; fileCount: number } {
   if (!fs.existsSync(absDir)) return { bytes: 0, fileCount: 0 };
@@ -664,10 +698,7 @@ export function cleanWorkspaceBuckets(
     }
   }
 
-  for (const relDir of CLEAN_SKELETON_DIRS) {
-    const abs = resolveSafePath(workspaceRoot, relDir);
-    if (abs) fs.mkdirSync(abs, { recursive: true });
-  }
+  ensureWorkspaceStructure(workspaceRoot);
 
   // Reconcile state paths against cleaned workspace
   if (draft.activeVideoPath) {

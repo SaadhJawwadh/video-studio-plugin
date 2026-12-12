@@ -245,9 +245,9 @@ export const IngestTab: React.FC<IngestTabProps> = ({
             <button
               className="btn btn-sm"
               onClick={() => onRevealFinder(targetDir, true)}
-              title="Open destination folder in Finder"
+              title="Open destination folder in file manager"
             >
-              <FolderOpen size={13} /> Finder
+              <FolderOpen size={13} /> Open folder
             </button>
           </div>
 
@@ -325,14 +325,14 @@ export const IngestTab: React.FC<IngestTabProps> = ({
               onClick={() => setShowLocalImport((v) => !v)}
             >
               <FolderInput size={13} />
-              {showLocalImport ? "Hide local Finder path import" : "Copy or move from local macOS path"}
+              {showLocalImport ? "Hide local file path import" : "Copy or move from local file path"}
             </button>
             {showLocalImport && (
               <div className="row" style={{ marginTop: 8 }}>
                 <input
                   className="input path-text"
                   style={{ flex: 1 }}
-                  placeholder="/Users/saadhjawwadh/Downloads/clip.mp4"
+                  placeholder="~/Downloads/clip.mp4"
                   value={localPath}
                   onChange={(e) => setLocalPath(e.target.value)}
                 />
@@ -508,9 +508,9 @@ export const IngestTab: React.FC<IngestTabProps> = ({
                 <button
                   className="btn btn-sm btn-ghost"
                   onClick={() => project.scratchDirRel && onRevealFinder(project.scratchDirRel, true)}
-                  title="Open scratch folder in Finder"
+                  title="Open scratch folder in file manager"
                 >
-                  <FolderOpen size={12} /> Finder
+                  <FolderOpen size={12} /> Open folder
                 </button>
                 <button
                   className="btn btn-sm"
@@ -574,9 +574,9 @@ export const IngestTab: React.FC<IngestTabProps> = ({
                     <button
                       className="btn btn-sm"
                       onClick={() => onRevealFinder(rel, false)}
-                      title="Reveal in Finder"
+                      title="Reveal in Finder / File Explorer"
                     >
-                      <FolderOpen size={12} /> Finder
+                      <FolderOpen size={12} /> Reveal
                     </button>
                     {isConfirming ? (
                       <>

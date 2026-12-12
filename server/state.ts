@@ -13,12 +13,12 @@ import type {
 } from "./types.js";
 
 export const MODE_SKILL_DEFAULTS: Record<VideoModeId, string[]> = {
-  1: ["saadhs-video-creation-workflow", "gemini-frontend-design", "visual-explainer-mastery"],
-  2: ["saadhs-video-creation-workflow", "gemini-frontend-design", "visual-explainer-mastery", "unslop"],
-  3: ["saadhs-video-creation-workflow", "lemo-opuscar", "reanimate", "visual-explainer-mastery"],
-  4: ["saadhs-video-creation-workflow", "visual-explainer-mastery", "comic-explainer-pipeline"],
-  5: ["saadhs-video-creation-workflow", "instagram-edits-automation", "reanimate"],
-  6: ["saadhs-video-creation-workflow", "opus-video-skills", "unslop"],
+  1: ["gemini-frontend-design", "visual-explainer-mastery"],
+  2: ["gemini-frontend-design", "visual-explainer-mastery", "unslop"],
+  3: ["lemo-opuscar", "reanimate", "visual-explainer-mastery"],
+  4: ["visual-explainer-mastery", "comic-explainer-pipeline"],
+  5: ["instagram-edits-automation", "reanimate"],
+  6: ["opus-video-skills", "unslop"],
 };
 
 export const BUILTIN_PRESETS: SkillPreset[] = [
@@ -66,7 +66,12 @@ export const BUILTIN_PRESETS: SkillPreset[] = [
   },
 ];
 
-export function createEmptyProject(id: string, title: string, mode: VideoModeId = 1): ProjectRecord {
+export function createEmptyProject(
+  id: string,
+  title: string,
+  mode: VideoModeId = 1,
+  extraDefaultSkills: string[] = [],
+): ProjectRecord {
   return {
     id,
     title,
@@ -82,7 +87,7 @@ export function createEmptyProject(id: string, title: string, mode: VideoModeId 
     thumbnails: [],
     svgAssets: [],
     contactSheets: [],
-    selectedSkills: [...MODE_SKILL_DEFAULTS[mode]],
+    selectedSkills: Array.from(new Set([...extraDefaultSkills, ...MODE_SKILL_DEFAULTS[mode]])),
     pipelineStage: "idle",
     pipelineProgress: 0,
     pipelineStatus: "idle",

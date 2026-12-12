@@ -4,7 +4,6 @@
       "command": "node",
       "args": ["${PLUGIN_ROOT}/dist/server.mjs", "--data-dir=${PLUGIN_DATA}"],
       "env": {
-        "VIDEO_STUDIO_DEFAULT_WORKSPACE": "/Users/saadhjawwadh/Documents/AI Editor",
         "VIDEO_STUDIO_MEDIA_PORT": "47821"
       }
     }

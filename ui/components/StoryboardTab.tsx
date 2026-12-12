@@ -159,7 +159,7 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
       skills,
       executionMode,
       modelProfile,
-      `Task: Style Locked! Render the full master video for project "${project.id}".\nLocked Variation: ${varId} (${activeVar?.name || "selected style"})${extra}\nFollow Saadh's Stutter-Proof Zero-Drift backbone (1.00x native frame pass-through, cuts hidden inside B-roll, integer frame rendering, preloaded fonts, closed-GOP VBV H.264), run full QC verification, and push results back with load_qc_report.`,
+      `Task: Style Locked! Render the full master video for project "${project.id}".\nLocked Variation: ${varId} (${activeVar?.name || "selected style"})${extra}\nFollow the Stutter-Proof Zero-Drift backbone (1.00x native frame pass-through, cuts hidden inside B-roll, integer frame rendering, preloaded fonts, closed-GOP VBV H.264), run full QC verification, and push results back with load_qc_report.`,
     );
     await dispatchToAgent(app, brief, { onNotice });
   };

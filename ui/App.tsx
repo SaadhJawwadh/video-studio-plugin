@@ -182,7 +182,7 @@ export default function App() {
       relPath,
       ...(isDir ? { isDir: true, createIfMissing: true } : {}),
     });
-    if (res) showNotice(`Opened ${relPath === "." ? studioState.activeWorkspace : relPath} in Finder`);
+    if (res) showNotice(`Revealed ${relPath === "." ? studioState.activeWorkspace : relPath} in file manager`);
   };
 
   const handleCleanWorkspace = async (targets: WorkspaceCleanupBucketId[]) => {
@@ -235,7 +235,17 @@ export default function App() {
           await callToolAndSync("app_create_project", { id, title, mode });
         }}
         onChangeWorkspace={async (workspacePath) => {
-          await callToolAndSync("app_set_workspace", { workspacePath });
+          const res = (await callToolAndSync("app_set_workspace", { workspacePath })) as {
+            createdDirs?: string[];
+          } | null;
+          if (res) {
+            const count = res.createdDirs?.length ?? 0;
+            showNotice(
+              count > 0
+                ? `Workspace ready (created ${count} folder${count === 1 ? "" : "s"}).`
+                : "Switched workspace and refreshed project list.",
+            );
+          }
         }}
         onToggleSkill={async (skillId) => {
           if (!project) return;

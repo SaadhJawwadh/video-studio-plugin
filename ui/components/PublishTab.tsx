@@ -87,7 +87,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
         `Hook Headline (3-5 words): "${meta.hookHeadline || project.title}"`,
         `Speaker Reference: ${project.publishMeta.speakerRefPath || "(extract calm eye-contact frame from master)"}`,
         `Diagram Reference: ${project.publishMeta.brollRefPath || "(extract signature diagram frame from master)"}`,
-        `Also produce a layered SVG (-m gemini-nano-banana-3 --task svg_layering) if supported at export/thumbnails/${project.id}_layered.svg and call register_layered_asset so Saadh can tweak text/layers directly in Video Studio.`,
+        `Also produce a layered SVG (-m gemini-nano-banana-3 --task svg_layering) if supported at export/thumbnails/${project.id}_layered.svg and call register_layered_asset so the user can tweak text/layers directly in Video Studio.`,
       ].join("\n"),
     );
     await dispatchToAgent(app, brief, { onNotice });

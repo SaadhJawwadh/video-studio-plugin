@@ -159,7 +159,7 @@ export function buildAgentBrief(
     `Execution: ${executionMode === "turbo" ? "Turbo Parallel (parallelize audio grounding, storyboard variants, and QC+Thumbnail+Copy sprint; keep avconvert/1.00x base/full-render/sync single-threaded)" : "Single-Agent Sequential"}`,
     `Model Routing: ${routingRule}`,
     `Selected Skills (read & apply):`,
-    ...(skillLines.length ? skillLines : ["- saadhs-video-creation-workflow"]),
+    ...(skillLines.length ? skillLines : ["- (configure workspace or global video skills in Studio settings)"]),
     "",
     actionInstruction,
   ].join("\n");

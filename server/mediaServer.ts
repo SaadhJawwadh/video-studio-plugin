@@ -376,7 +376,7 @@ export async function startMediaServer(
         peaks[b] = Number(Math.min(1, rms * 3.2).toFixed(3));
       }
 
-      // 50ms RMS silence detection matching Saadh's workflow (< -33 dB for >= 0.14s)
+      // 50ms RMS silence detection matching studio workflow (< -33 dB for >= 0.14s)
       const silences: Array<{ s: number; e: number }> = [];
       const winSamples = 200; // 50ms @ 4000Hz
       const threshLinear = Math.pow(10, -33 / 20);
