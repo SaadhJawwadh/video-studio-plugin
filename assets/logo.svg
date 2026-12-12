@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="vsBadgeBg" x1="24" y1="24" x2="232" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2736"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="vsRim" x1="24" y1="24" x2="232" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94A3B8" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#334155" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="vsPrism" x1="90" y1="70" x2="176" y2="186" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="55%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="vsBar" x1="54" y1="128" x2="202" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F97316"/>
+      <stop offset="50%" stop-color="#FEF3C7"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="208" height="208" rx="44" fill="url(#vsBadgeBg)" stroke="url(#vsRim)" stroke-width="3"/>
+  <path d="M90 74L174 128L90 182V74Z" stroke="url(#vsPrism)" stroke-width="18" stroke-linejoin="round"/>
+  <rect x="56" y="122" width="144" height="12" rx="6" fill="url(#vsBar)" stroke="#EA580C" stroke-width="2"/>
+  <path d="M168 62L173 74L185 79L173 84L168 96L163 84L151 79L163 74L168 62Z" fill="#F8FAFC"/>
+</svg>

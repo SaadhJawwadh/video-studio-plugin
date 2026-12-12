@@ -1,0 +1,616 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  Film,
+  Layout,
+  Share2,
+  Upload,
+} from "lucide-react";
+import { useApp, useDocumentTheme, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
+import type {
+  AnnotationTag,
+  ExecutionMode,
+  ModelProfile,
+  ProjectRecord,
+  PublishMeta,
+  SkillEntry,
+  SkillPreset,
+  SpatialOverlay,
+  StudioState,
+  StudioTabId,
+  ThemeAccent,
+  ThemeSurface,
+  TimelineCaption,
+  VideoModeId,
+} from "./types";
+import { SkillModelBar } from "./components/SkillModelBar";
+import { IngestTab } from "./components/IngestTab";
+import { WatchTab } from "./components/WatchTab";
+import { StoryboardTab } from "./components/StoryboardTab";
+import { QcTab } from "./components/QcTab";
+import { PublishTab } from "./components/PublishTab";
+
+interface BootstrapPayload {
+  state: StudioState;
+  skills: SkillEntry[];
+  mediaBaseUrl: string;
+  mediaToken: string;
+}
+
+export default function App() {
+  const [studioState, setStudioState] = useState<StudioState | null>(null);
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [mediaBaseUrl, setMediaBaseUrl] = useState("");
+  const [mediaToken, setMediaToken] = useState("");
+  const [sseConnected, setSseConnected] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [watchTimeSec, setWatchTimeSec] = useState(0);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 6500);
+  }, []);
+
+  const appRef = useRef<ReturnType<typeof useApp>["app"]>(null);
+
+  const fetchBootstrap = useCallback(async (targetApp?: ReturnType<typeof useApp>["app"]) => {
+    const a = targetApp || appRef.current;
+    if (!a) return;
+    try {
+      const res = await a.callServerTool({
+        name: "app_get_bootstrap",
+        arguments: { includePluginSkills: true },
+      });
+      if (res.isError) return;
+      const sc = res.structuredContent as unknown as BootstrapPayload | undefined;
+      if (sc?.state) {
+        setStudioState(sc.state);
+        if (sc.skills) setSkills(sc.skills);
+        if (sc.mediaBaseUrl) setMediaBaseUrl(sc.mediaBaseUrl);
+        if (sc.mediaToken) setMediaToken(sc.mediaToken);
+      }
+    } catch {
+      // Ignore transient reconnect errors
+    }
+  }, []);
+
+  const { app, isConnected, error } = useApp({
+    appInfo: { name: "Video Studio", version: "1.0.0" },
+    capabilities: {},
+    onAppCreated: (created) => {
+      created.ontoolresult = (result) => {
+        const sc = result.structuredContent as
+          | { mediaBaseUrl?: string; mediaToken?: string }
+          | undefined;
+        if (sc?.mediaBaseUrl) setMediaBaseUrl(sc.mediaBaseUrl);
+        if (sc?.mediaToken) setMediaToken(sc.mediaToken);
+        fetchBootstrap(created);
+      };
+    },
+  });
+
+  appRef.current = app;
+  useHostStyles(app, app?.getHostContext());
+  const hostTheme = useDocumentTheme();
+
+  useEffect(() => {
+    if (isConnected && app) {
+      fetchBootstrap(app);
+    }
+  }, [isConnected, app, fetchBootstrap]);
+
+  useEffect(() => {
+    if (!mediaBaseUrl || !mediaToken) return;
+    const es = new EventSource(
+      `${mediaBaseUrl}/api/events?token=${encodeURIComponent(mediaToken)}`,
+    );
+    es.addEventListener("ready", () => setSseConnected(true));
+    es.addEventListener("state_changed", () => fetchBootstrap());
+    es.addEventListener("workspace_changed", () => fetchBootstrap());
+    es.addEventListener("pipeline_progress", () => fetchBootstrap());
+    es.onerror = () => setSseConnected(false);
+    return () => {
+      es.close();
+      setSseConnected(false);
+    };
+  }, [mediaBaseUrl, mediaToken, fetchBootstrap]);
+
+  const callToolAndSync = async (name: string, args: Record<string, unknown>) => {
+    if (!app) return null;
+    try {
+      const res = await app.callServerTool({ name, arguments: args });
+      if (res.isError) {
+        const txt = res.content?.map((c) => ("text" in c ? c.text : "")).join(" ");
+        showNotice(txt || `Tool ${name} failed`);
+        return null;
+      }
+      const sc = res.structuredContent as { state?: StudioState; skills?: SkillEntry[] } | undefined;
+      if (sc?.state) setStudioState(sc.state);
+      if (sc?.skills) setSkills(sc.skills);
+      return sc ?? {};
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/not found|unknown tool|-32602|-32601/i.test(msg)) {
+        showNotice(
+          `Video Studio server needs a reload to run ${name}. Click Refresh on video-studio in MCP Servers settings.`,
+        );
+      } else {
+        showNotice(`Action failed (${name}): ${msg}`);
+      }
+      return null;
+    }
+  };
+
+  if (error) {
+    return (
+      <div className="studio-shell" data-surface="auto" data-host-theme={hostTheme} data-resolved-theme={hostTheme} data-accent="orange">
+        <div className="studio-main">
+          <div className="surface-block">Connection error: {error.message}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isConnected || !studioState) {
+    return (
+      <div className="studio-shell" data-surface="auto" data-host-theme={hostTheme} data-resolved-theme={hostTheme} data-accent="orange">
+        <div className="studio-main">
+          <div className="surface-block body-muted">Connecting to Video Studio…</div>
+        </div>
+      </div>
+    );
+  }
+
+  const project: ProjectRecord | undefined = studioState.projects[studioState.activeProjectId];
+  const openNotesCount = project ? project.annotations.filter((a) => !a.resolved).length : 0;
+  const resolvedTheme =
+    studioState.themeSurface === "auto" ? hostTheme : studioState.themeSurface;
+
+  const setTab = async (tab: StudioTabId) => {
+    setStudioState((prev) => (prev ? { ...prev, activeTab: tab } : prev));
+    if (project) {
+      await callToolAndSync("app_select_project", { projectId: project.id, tab });
+    }
+  };
+
+  const stepReady: Record<StudioTabId, boolean> = {
+    ingest: Boolean(project && (project.rawFiles.length > 0 || project.colorSyncFiles.length > 0)),
+    watch: Boolean(project && (project.masterVideos.length > 0 || project.colorSyncFiles.length > 0)),
+    storyboard: Boolean(project && project.storyboards.length > 0),
+    qc: Boolean(project?.qcReport?.passed),
+    publish: Boolean(project && project.thumbnails.length > 0),
+  };
+
+  return (
+    <div
+      className="studio-shell"
+      data-surface={studioState.themeSurface}
+      data-host-theme={hostTheme}
+      data-resolved-theme={resolvedTheme}
+      data-accent={studioState.themeAccent}
+    >
+      <SkillModelBar
+        state={studioState}
+        project={project}
+        skills={skills}
+        sseConnected={sseConnected}
+        onSelectProject={(projectId) => callToolAndSync("app_select_project", { projectId })}
+        onCreateProject={async (id, title, mode) => {
+          await callToolAndSync("app_create_project", { id, title, mode });
+        }}
+        onChangeWorkspace={async (workspacePath) => {
+          await callToolAndSync("app_set_workspace", { workspacePath });
+        }}
+        onToggleSkill={async (skillId) => {
+          if (!project) return;
+          const set = new Set(project.selectedSkills);
+          if (set.has(skillId)) set.delete(skillId);
+          else set.add(skillId);
+          await callToolAndSync("app_update_project_config", {
+            projectId: project.id,
+            selectedSkills: Array.from(set),
+          });
+        }}
+        onApplyPreset={async (preset: SkillPreset) => {
+          if (!project) return;
+          await callToolAndSync("app_update_project_config", {
+            projectId: project.id,
+            selectedSkills: preset.skills,
+            ...(preset.mode ? { mode: preset.mode } : {}),
+          });
+          showNotice(`Applied skill preset: ${preset.name}`);
+        }}
+        onSavePreset={async (name) => {
+          if (!project) return;
+          await callToolAndSync("app_save_skill_preset", {
+            name,
+            skills: project.selectedSkills,
+            mode: project.mode,
+          });
+          showNotice(`Saved custom preset "${name}"`);
+        }}
+        onDeletePreset={async (presetId) => {
+          await callToolAndSync("app_delete_skill_preset", { presetId });
+        }}
+        onRefreshSkills={async () => {
+          await callToolAndSync("app_refresh_skills", { includePluginSkills: true });
+          showNotice("Rescanned workspace and global skills.");
+        }}
+        onSetOrchestration={async (executionMode: ExecutionMode, modelProfile: ModelProfile) => {
+          if (!project) return;
+          await callToolAndSync("app_update_project_config", {
+            projectId: project.id,
+            executionMode,
+            modelProfile,
+          });
+        }}
+        onSetTheme={async (themeSurface?: ThemeSurface, themeAccent?: ThemeAccent) => {
+          setStudioState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(themeSurface ? { themeSurface } : {}),
+                  ...(themeAccent ? { themeAccent } : {}),
+                }
+              : prev,
+          );
+          await callToolAndSync("app_set_theme", {
+            ...(themeSurface ? { themeSurface } : {}),
+            ...(themeAccent ? { themeAccent } : {}),
+          });
+        }}
+      />
+
+      <nav className="tabs-row" aria-label="Editing workflow">
+        {(
+          [
+            ["ingest", "Ingest", <Upload size={14} key="i" />],
+            ["watch", "Watch", <Film size={14} key="w" />],
+            ["storyboard", "Storyboard", <Layout size={14} key="s" />],
+            ["qc", "QC", <Activity size={14} key="q" />],
+            ["publish", "Publish", <Share2 size={14} key="p" />],
+          ] as Array<[StudioTabId, string, React.ReactNode]>
+        ).map(([id, label, icon]) => (
+          <button
+            key={id}
+            className={`tab-btn ${studioState.activeTab === id ? "active" : ""}`}
+            onClick={() => setTab(id)}
+          >
+            {icon}
+            <span>{label}</span>
+            {id === "watch" && openNotesCount > 0 ? (
+              <span className="tab-count">{openNotesCount}</span>
+            ) : (
+              <span className={`ready-dot ${stepReady[id] ? "done" : ""}`} />
+            )}
+          </button>
+        ))}
+      </nav>
+
+      {notice && (
+        <div className="toast-bar">
+          <span>{notice}</span>
+          <button className="btn btn-sm btn-ghost" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <main className="studio-main">
+        {!project ? (
+          <div className="surface-block">
+            No projects found in <span className="path-text">{studioState.activeWorkspace}</span>. Click{" "}
+            <strong>+</strong> above to start a project.
+          </div>
+        ) : studioState.activeTab === "ingest" ? (
+          <IngestTab
+            app={app}
+            workspaceRoot={studioState.activeWorkspace}
+            mediaBaseUrl={mediaBaseUrl}
+            mediaToken={mediaToken}
+            project={project}
+            skills={skills}
+            executionMode={studioState.executionMode}
+            modelProfile={studioState.modelProfile}
+            onRefreshBootstrap={() => fetchBootstrap()}
+            onUpdateConfig={async (patch: {
+              mode?: VideoModeId;
+              applyModeDefaultSkills?: boolean;
+              subtitleLang?: string;
+            }) => {
+              await callToolAndSync("app_update_project_config", {
+                projectId: project.id,
+                ...patch,
+              });
+            }}
+            onImportLocal={async (sourceAbsPath, targetDir, operation) => {
+              const res = await callToolAndSync("app_import_local_file", {
+                sourceAbsPath,
+                targetDir,
+                operation,
+                projectId: project.id,
+              });
+              if (res) showNotice(`Imported file into ${targetDir}/ and probed specs.`);
+            }}
+            onProbeFiles={async (paths) => {
+              await callToolAndSync("app_probe_media", { projectId: project.id, paths });
+            }}
+            onDeleteAsset={async (relPath) => {
+              const res = await callToolAndSync("app_delete_asset", {
+                projectId: project.id,
+                relPath,
+              });
+              if (res) showNotice(`Deleted ${relPath}`);
+            }}
+            onRevealFinder={async (relPath, isDir) => {
+              const res = await callToolAndSync("app_reveal_in_finder", {
+                relPath,
+                ...(isDir ? { isDir: true, createIfMissing: true } : {}),
+              });
+              if (res) showNotice(`Opened ${relPath} in Finder`);
+            }}
+            onCleanScratch={async (mode) => {
+              const res = (await callToolAndSync("app_clean_scratch", {
+                projectId: project.id,
+                mode,
+              })) as { freedBytes?: number; removedCount?: number } | null;
+              if (res) {
+                const mb = ((res.freedBytes ?? 0) / (1024 * 1024)).toFixed(1);
+                showNotice(`Cleaned ${res.removedCount ?? 0} scratch item(s), freed ${mb} MB.`);
+              }
+            }}
+            onWatchFile={(relPath) => {
+              callToolAndSync("app_select_project", {
+                projectId: project.id,
+                tab: "watch",
+                videoPath: relPath,
+              });
+            }}
+            onNotice={showNotice}
+          />
+        ) : studioState.activeTab === "watch" ? (
+          <WatchTab
+            app={app}
+            workspaceRoot={studioState.activeWorkspace}
+            mediaBaseUrl={mediaBaseUrl}
+            mediaToken={mediaToken}
+            project={project}
+            activeVideoPath={studioState.activeVideoPath}
+            compareVideoPath={studioState.compareVideoPath}
+            requestedSeekSec={studioState.requestedSeekSec}
+            skills={skills}
+            executionMode={studioState.executionMode}
+            modelProfile={studioState.modelProfile}
+            onSelectVideo={(videoPath, compareVideoPath) => {
+              callToolAndSync("app_select_project", {
+                projectId: project.id,
+                videoPath,
+                compareVideoPath,
+              });
+            }}
+            onSaveAnnotation={async (payload: {
+              videoPath: string;
+              timeSec: number;
+              endSec?: number;
+              tag: AnnotationTag;
+              note: string;
+              spatial?: SpatialOverlay;
+            }) => {
+              await callToolAndSync("app_save_annotation", {
+                projectId: project.id,
+                ...payload,
+              });
+            }}
+            onToggleResolved={async (annotationId) => {
+              await callToolAndSync("app_toggle_annotation_resolved", {
+                projectId: project.id,
+                annotationId,
+              });
+            }}
+            onDeleteAnnotation={async (annotationId) => {
+              await callToolAndSync("app_delete_annotation", {
+                projectId: project.id,
+                annotationId,
+              });
+            }}
+            onSaveCaptionEdit={async (cap: TimelineCaption, newText: string, newHl: string) => {
+              await callToolAndSync("app_save_caption_edit", {
+                projectId: project.id,
+                index: cap.index,
+                editStart: cap.s,
+                editEnd: cap.e,
+                originalText: cap.text,
+                newText,
+                originalHl: cap.hl,
+                newHl,
+              });
+            }}
+            onCaptureFrame={async (role, timeSec, videoPath) => {
+              if (!mediaBaseUrl) return;
+              const resp = await fetch(
+                `${mediaBaseUrl}/api/capture-frame?token=${encodeURIComponent(mediaToken)}`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-Studio-Token": mediaToken,
+                  },
+                  body: JSON.stringify({
+                    projectId: project.id,
+                    videoPath,
+                    timeSec,
+                    role,
+                  }),
+                },
+              );
+              if (resp.ok) {
+                const j = (await resp.json()) as { relPath: string };
+                showNotice(`Saved reference frame: ${j.relPath}`);
+                await fetchBootstrap();
+              } else {
+                showNotice("Failed to capture reference frame.");
+              }
+            }}
+            onCurrentTimeUpdate={setWatchTimeSec}
+            onNotice={showNotice}
+          />
+        ) : studioState.activeTab === "storyboard" ? (
+          <StoryboardTab
+            app={app}
+            workspaceRoot={studioState.activeWorkspace}
+            mediaBaseUrl={mediaBaseUrl}
+            mediaToken={mediaToken}
+            project={project}
+            activeStoryboardPath={studioState.activeStoryboardPath}
+            skills={skills}
+            executionMode={studioState.executionMode}
+            modelProfile={studioState.modelProfile}
+            onSelectStoryboard={(storyboardPath) => {
+              callToolAndSync("app_select_project", {
+                projectId: project.id,
+                storyboardPath,
+              });
+            }}
+            onLockVariation={async (lockedVariationId) => {
+              await callToolAndSync("app_update_project_config", {
+                projectId: project.id,
+                lockedVariationId,
+              });
+            }}
+            onSaveBeatDiff={async (variationId, beatKey, originalPlan, updatedPlan) => {
+              await callToolAndSync("app_save_beat_diff", {
+                projectId: project.id,
+                variationId,
+                beatKey,
+                originalPlan,
+                updatedPlan,
+              });
+              showNotice(`Updated Beat ${beatKey} diff.`);
+            }}
+            onSaveStoryboardComment={async (payload) => {
+              await callToolAndSync("app_save_storyboard_comment", {
+                projectId: project.id,
+                ...payload,
+              });
+            }}
+            onToggleStoryboardComment={async (commentId) => {
+              await callToolAndSync("app_toggle_storyboard_comment_resolved", {
+                projectId: project.id,
+                commentId,
+              });
+            }}
+            onDeleteStoryboardComment={async (commentId) => {
+              await callToolAndSync("app_delete_storyboard_comment", {
+                projectId: project.id,
+                commentId,
+              });
+            }}
+            onWatchPreview={(relPath) => {
+              callToolAndSync("app_select_project", {
+                projectId: project.id,
+                tab: "watch",
+                videoPath: relPath,
+              });
+            }}
+            onNotice={showNotice}
+          />
+        ) : studioState.activeTab === "qc" ? (
+          <QcTab
+            app={app}
+            workspaceRoot={studioState.activeWorkspace}
+            mediaBaseUrl={mediaBaseUrl}
+            mediaToken={mediaToken}
+            project={project}
+            activeVideoPath={studioState.activeVideoPath}
+            skills={skills}
+            executionMode={studioState.executionMode}
+            modelProfile={studioState.modelProfile}
+            onRunQuickQc={async (videoPath) => {
+              await callToolAndSync("app_run_quick_qc", {
+                projectId: project.id,
+                videoPath,
+              });
+              showNotice(`Completed automated QC on ${videoPath}.`);
+            }}
+            onJumpToTimestamp={(videoPath, sec) => {
+              callToolAndSync("app_select_project", {
+                projectId: project.id,
+                tab: "watch",
+                videoPath,
+                seekSec: sec,
+              });
+            }}
+            onNotice={showNotice}
+          />
+        ) : (
+          <PublishTab
+            app={app}
+            workspaceRoot={studioState.activeWorkspace}
+            mediaBaseUrl={mediaBaseUrl}
+            mediaToken={mediaToken}
+            project={project}
+            activeVideoPath={studioState.activeVideoPath}
+            watchTimeSec={watchTimeSec}
+            skills={skills}
+            executionMode={studioState.executionMode}
+            modelProfile={studioState.modelProfile}
+            onCaptureFrame={async (role, timeSec, videoPath) => {
+              if (!mediaBaseUrl) return;
+              const resp = await fetch(
+                `${mediaBaseUrl}/api/capture-frame?token=${encodeURIComponent(mediaToken)}`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-Studio-Token": mediaToken,
+                  },
+                  body: JSON.stringify({
+                    projectId: project.id,
+                    videoPath,
+                    timeSec,
+                    role,
+                  }),
+                },
+              );
+              if (resp.ok) {
+                const j = (await resp.json()) as { relPath: string };
+                showNotice(`Saved ${j.relPath}`);
+                await fetchBootstrap();
+              } else {
+                showNotice("Failed to capture reference frame.");
+              }
+            }}
+            onSavePublishMeta={async (publishMeta: Partial<PublishMeta>) => {
+              await callToolAndSync("app_update_project_config", {
+                projectId: project.id,
+                publishMeta,
+              });
+              showNotice("Saved publishing draft metadata.");
+            }}
+            onCreateEditableSvg={async (sourceImageRelPath) => {
+              const res = (await callToolAndSync("app_create_editable_svg_from_thumbnail", {
+                projectId: project.id,
+                ...(sourceImageRelPath ? { sourceImageRelPath } : {}),
+              })) as { relPath?: string } | null;
+              if (res?.relPath) showNotice(`Created layered SVG: ${res.relPath}`);
+              return res?.relPath ?? null;
+            }}
+            onUpdateLayerMeta={async (patch) => {
+              await callToolAndSync("app_update_layer_meta", {
+                projectId: project.id,
+                ...patch,
+              });
+            }}
+            onRefreshBootstrap={() => fetchBootstrap()}
+            onRevealFinder={async (relPath) => {
+              await callToolAndSync("app_reveal_in_finder", { relPath });
+            }}
+            onNotice={showNotice}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

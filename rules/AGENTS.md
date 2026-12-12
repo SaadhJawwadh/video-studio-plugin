@@ -1,0 +1,32 @@
+# Video Studio Plugin Rules
+
+When working on any video editing, storyboard, QC, thumbnail, or publishing task while the **Video Studio** plugin (`video-studio`) is active:
+
+1. **Keep Video Studio Synced:**
+   - Call `open_video_studio` when starting or focusing a video project so the side pane reflects the active workspace and project.
+   - Push milestone updates with `update_pipeline_stage` (`audit`, `colorsync`, `storyboard`, `base_cut`, `render`, `mix`, `encode`, `qc`).
+   - Whenever an HTML storyboard (`export/*_storyboard.html`) is created or updated, call `load_storyboard` immediately so it auto-reloads inside the Storyboard Gate tab.
+   - After rendering or auditing a video, call `load_qc_report` with full cadence/freeze/bitrate/LUFS metrics and any flagged anomaly timestamps.
+
+2. **Resolve Annotations, Storyboard Comments & Inline Diffs Precisely:**
+   - Whenever Saadh references Video Studio marks, notes, storyboard feedback, or context pills, call `get_pending_annotations` first to retrieve exact Edit + Raw timestamps, `1080x1920` spatial `(x, y, w, h)` pin/box/arrow coordinates, inline caption edits, storyboard beat diffs, and open storyboard comments.
+   - After implementing edits and verifying them, call `mark_annotations_resolved` with the handled annotation and storyboard comment IDs.
+
+3. **Honor the Dynamic Skill Selector:**
+   - Read and follow every skill listed in `selectedSkills` from Video Studio (or the attached brief) — keeping `~/.gemini/config/skills/saadhs-video-creation-workflow/` standalone and unmodified.
+
+4. **Honor Execution Mode & Orchestrator / Neon / Worker Tiering:**
+   - **Auto Orchestrator Default:** If Antigravity's built-in **Orchestrator mode** is active, run with it directly without overriding the user's selected Orchestrator.
+   - **When Orchestrator mode is NOT selected (or when dispatching parallel `workflows/*.py` workers):**
+     - **Planner / Orchestrator / Verifier = Neon (`inherit` / `pro`):** Use Neon for creative planning, `rawToEdit()` timeline architecture, and final visual/audio verification sign-off.
+     - **Parallel Workers = Fast Worker Tier (`flash`, matching HydraGen/Flash worker routing):**
+   - **Parallelize ONLY when `executionMode == "turbo"`:**
+     - `workflows/parallel_audio_audit.py` for 20s Tamil/English MP3 slice grounding.
+     - `workflows/parallel_storyboard_variants.py` for 3-5 independent preview variations.
+     - `workflows/parallel_finish_sprint.py` for concurrent QC audit + Nano Banana thumbnail prep + YouTube/FB copy after `master.mp4` lands.
+   - **NEVER multi-agent parallelize:** macOS `/usr/bin/avconvert` ColorSync conversion, `1.00x` base segment FFmpeg cuts, Playwright 4-worker full-reel Metal renders (`render_*.mjs`), or single-source `rawToEdit()` caption/B-roll/foley synchronization.
+
+5. **Nano Banana 3 Layered SVG & Mask Editing:**
+   - When generating or editing thumbnails and vector overlays with Nano Banana 3 (`-m gemini-nano-banana-3`), prefer layered SVG output (`--task svg_layering`) or transparent foreground layers (`--background transparent`) so Saadh can edit text, colors, and positions directly in Video Studio's Layer & SVG Studio.
+   - For region/layer refinements, pass `--previous-interaction-id` (and `--mask` PNG if a paint mask exists at `scratch/<proj>_build/layers/edit_mask.png`). Note: if the local `gemini-api` binary lacks `--task` / `--mask` / `--background` flags, either upgrade `gemini-api`, pass raw JSON via `--body`, or use `canva` (`separate-image-layers`) / clean SVG layer synthesis as fallback.
+   - Always call `register_layered_asset(projectId, assetPath, interactionId)` once a layered SVG or edited asset is written so Video Studio loads it live.

@@ -1,0 +1,13 @@
+{
+  "name": "video-studio",
+  "displayName": "Video Studio",
+  "version": "1.0.0",
+  "description": "Built-in Antigravity video editing studio for raw footage ingest, frame-accurate spatial annotation, live HTML storyboards, zero-stutter QC, Nano Banana thumbnails, dynamic skill selection, and Turbo multi-agent workflows.",
+  "logo": "assets/logo.png",
+  "repository": "https://github.com/SaadhJawwadh/video-studio-plugin",
+  "suggestedPrompts": [
+    "Open Video Studio and inspect my latest footage and storyboard",
+    "Run a Turbo parallel audio audit on my newest raw clip in Video Studio",
+    "Review my pending Video Studio annotations and apply the edits"
+  ]
+}
