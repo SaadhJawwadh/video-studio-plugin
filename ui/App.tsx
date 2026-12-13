@@ -603,6 +603,21 @@ export default function App() {
                 lockedVariationId,
               });
             }}
+            onFinalizeStoryboard={async ({ variationId, footagePath, openInWatch }) => {
+              await callToolAndSync("app_update_project_config", {
+                projectId: project.id,
+                lockedVariationId: variationId,
+                ...(footagePath ? { finalizedFootagePath: footagePath } : {}),
+              });
+              if (openInWatch) {
+                await callToolAndSync("app_select_project", {
+                  projectId: project.id,
+                  tab: "watch",
+                  ...(footagePath ? { videoPath: footagePath } : {}),
+                  compareVideoPath: "",
+                });
+              }
+            }}
             onSaveBeatDiff={async (variationId, beatKey, originalPlan, updatedPlan) => {
               await callToolAndSync("app_save_beat_diff", {
                 projectId: project.id,
@@ -636,6 +651,7 @@ export default function App() {
                 projectId: project.id,
                 tab: "watch",
                 videoPath: relPath,
+                compareVideoPath: "",
               });
             }}
             onNotice={showNotice}

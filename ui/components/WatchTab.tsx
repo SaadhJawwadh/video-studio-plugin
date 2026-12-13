@@ -120,7 +120,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
   const [duration, setDuration] = useState(0);
   const [aspectLandscape, setAspectLandscape] = useState(false);
 
-  const [splitCompare, setSplitCompare] = useState(Boolean(compareVideoPath));
+  const [splitCompare, setSplitCompare] = useState(false);
   const [splitPct, setSplitPct] = useState(50);
   const [guidesOpen, setGuidesOpen] = useState(false);
   const [grabOpen, setGrabOpen] = useState(false);
@@ -185,12 +185,14 @@ export const WatchTab: React.FC<WatchTabProps> = ({
     [project],
   );
 
-  const currentVideo = activeVideoPath || allVideos[0] || "";
+  const currentVideo =
+    activeVideoPath && allVideos.includes(activeVideoPath) ? activeVideoPath : allVideos[0] || "";
   const compareVideo = compareVideoPath || allVideos.find((v) => v !== currentVideo) || currentVideo;
   const srcA = mediaUrl(mediaBaseUrl, mediaToken, currentVideo);
   const srcB = mediaUrl(mediaBaseUrl, mediaToken, compareVideo);
 
   useEffect(() => {
+    setAspectLandscape(false);
     setInSec(undefined);
     setOutSec(undefined);
     setLoopRange(false);
@@ -554,17 +556,54 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             className="select select-compact"
             style={{ flex: 1, minWidth: 160 }}
             value={currentVideo}
-            onChange={(e) => onSelectVideo(e.target.value, compareVideo)}
+            onChange={(e) => onSelectVideo(e.target.value, splitCompare ? compareVideo : "")}
             aria-label="Video source"
           >
             {allVideos.length === 0 ? (
               <option value="">No videos in project</option>
             ) : (
-              allVideos.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))
+              <>
+                {project.masterVideos.length > 0 && (
+                  <optgroup label="Masters">
+                    {project.masterVideos.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                        {project.finalizedFootagePath === v ? " (Finalized)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {project.previewVideos.length > 0 && (
+                  <optgroup label="Storyboard previews">
+                    {project.previewVideos.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                        {project.finalizedFootagePath === v ? " (Finalized)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {project.colorSyncFiles.length > 0 && (
+                  <optgroup label="ColorSync">
+                    {project.colorSyncFiles.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                        {project.finalizedFootagePath === v ? " (Finalized)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {project.rawFiles.length > 0 && (
+                  <optgroup label="Raw footage">
+                    {project.rawFiles.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                        {project.finalizedFootagePath === v ? " (Finalized)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </>
             )}
           </select>
 
@@ -598,9 +637,15 @@ export const WatchTab: React.FC<WatchTabProps> = ({
 
             <button
               className={`btn btn-sm ${splitCompare ? "btn-primary" : ""}`}
-              onClick={() => setSplitCompare((v) => !v)}
+              disabled={allVideos.length < 2}
+              onClick={() => {
+                const next = !splitCompare;
+                setSplitCompare(next);
+                if (!next && currentVideo) onSelectVideo(currentVideo, "");
+              }}
+              title="Toggle split A/B video comparison"
             >
-              <Columns size={13} /> Wipe
+              <Columns size={13} /> Compare
             </button>
 
             <div className="segmented">

@@ -271,6 +271,7 @@ export interface ProjectRecord {
   beatDiffs: BeatDiff[];
   storyboardComments: StoryboardComment[];
   lockedVariationId?: string;
+  finalizedFootagePath?: string;
   qcReport?: QcReport;
   publishMeta: PublishMeta;
   probes: Record<string, MediaProbeInfo>;

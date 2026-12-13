@@ -195,6 +195,7 @@ var StateStore = class {
         themeSurface,
         themeAccent,
         themeCustomized,
+        compareVideoPath: void 0,
         activeTab: raw.activeTab || "watch",
         projects,
         skillPresets: mergedPresets
@@ -2349,6 +2350,7 @@ async function main() {
         modelProfile: state.modelProfile,
         selectedSkills: selectedSkillDetails,
         lockedVariationId: proj.lockedVariationId,
+        finalizedFootagePath: proj.finalizedFootagePath ?? null,
         openAnnotations,
         overallNotes,
         preciseAnnotations,
@@ -2646,6 +2648,7 @@ async function main() {
         executionMode: z.enum(["single", "turbo"]).optional(),
         modelProfile: z.enum(["auto_orchestrator", "smart", "inherit", "fast"]).optional(),
         lockedVariationId: z.string().optional(),
+        finalizedFootagePath: z.string().optional(),
         publishMeta: z.object({
           title: z.string().optional(),
           description: z.string().optional(),
@@ -2686,6 +2689,10 @@ async function main() {
         if (args.subtitleLang !== void 0) proj.subtitleLang = args.subtitleLang;
         if (args.selectedSkills) proj.selectedSkills = Array.from(new Set(args.selectedSkills));
         if (args.lockedVariationId !== void 0) proj.lockedVariationId = args.lockedVariationId;
+        if (args.finalizedFootagePath !== void 0) {
+          proj.finalizedFootagePath = args.finalizedFootagePath || void 0;
+          draft.compareVideoPath = void 0;
+        }
         if (args.publishMeta) {
           proj.publishMeta = { ...proj.publishMeta, ...args.publishMeta };
         }

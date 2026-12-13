@@ -189,6 +189,7 @@ export class StateStore {
         themeSurface,
         themeAccent,
         themeCustomized,
+        compareVideoPath: undefined,
         activeTab: (raw.activeTab as StudioTabId) || "watch",
         projects,
         skillPresets: mergedPresets,

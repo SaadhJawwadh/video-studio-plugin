@@ -482,6 +482,7 @@ async function main() {
         modelProfile: state.modelProfile,
         selectedSkills: selectedSkillDetails,
         lockedVariationId: proj.lockedVariationId,
+        finalizedFootagePath: proj.finalizedFootagePath ?? null,
         openAnnotations,
         overallNotes,
         preciseAnnotations,
@@ -818,6 +819,7 @@ function sanitizeYouTubeText(s: string): string {
         executionMode: z.enum(["single", "turbo"]).optional(),
         modelProfile: z.enum(["auto_orchestrator", "smart", "inherit", "fast"]).optional(),
         lockedVariationId: z.string().optional(),
+        finalizedFootagePath: z.string().optional(),
         publishMeta: z
           .object({
             title: z.string().optional(),
@@ -862,6 +864,10 @@ function sanitizeYouTubeText(s: string): string {
         if (args.subtitleLang !== undefined) proj.subtitleLang = args.subtitleLang;
         if (args.selectedSkills) proj.selectedSkills = Array.from(new Set(args.selectedSkills));
         if (args.lockedVariationId !== undefined) proj.lockedVariationId = args.lockedVariationId;
+        if (args.finalizedFootagePath !== undefined) {
+          proj.finalizedFootagePath = args.finalizedFootagePath || undefined;
+          draft.compareVideoPath = undefined;
+        }
         if (args.publishMeta) {
           proj.publishMeta = { ...proj.publishMeta, ...args.publishMeta };
         }

@@ -85,7 +85,8 @@ export const QcTab: React.FC<QcTabProps> = ({
     [project],
   );
 
-  const targetVideo = activeVideoPath || allVideos[0] || "";
+  const targetVideo =
+    activeVideoPath && allVideos.includes(activeVideoPath) ? activeVideoPath : allVideos[0] || "";
   const qc = project.qcReport;
 
   useEffect(() => {

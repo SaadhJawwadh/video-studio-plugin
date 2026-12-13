@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
   ExternalLink,
+  Film,
   Layout,
   MessageSquarePlus,
   Paperclip,
@@ -55,6 +56,11 @@ interface StoryboardTabProps {
   modelProfile: ModelProfile;
   onSelectStoryboard: (htmlPath: string) => void;
   onLockVariation: (variationId: string) => Promise<void>;
+  onFinalizeStoryboard: (payload: {
+    variationId: string;
+    footagePath?: string;
+    openInWatch?: boolean;
+  }) => Promise<void>;
   onSaveBeatDiff: (variationId: string, beatKey: string, orig: string, updated: string) => Promise<void>;
   onSaveStoryboardComment: (payload: {
     storyboardPath: string;
@@ -80,6 +86,7 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
   modelProfile,
   onSelectStoryboard,
   onLockVariation,
+  onFinalizeStoryboard,
   onSaveBeatDiff,
   onSaveStoryboardComment,
   onToggleStoryboardComment,
@@ -96,6 +103,15 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
   const [commentBeatKey, setCommentBeatKey] = useState("");
   const [commentText, setCommentText] = useState("");
   const [beatNotes, setBeatNotes] = useState<Record<string, string>>({});
+  const [selectedFootagePath, setSelectedFootagePath] = useState(
+    project.finalizedFootagePath ||
+      project.previewVideos[0] ||
+      project.masterVideos[0] ||
+      project.colorSyncFiles[0] ||
+      project.rawFiles[0] ||
+      "",
+  );
+  const [expandPrompt, setExpandPrompt] = useState("");
 
   const currentHtml = activeStoryboardPath || project.storyboards[0]?.htmlPath || "";
   const pairedJson =
@@ -136,6 +152,33 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
   const comments = project.storyboardComments ?? [];
   const openComments = comments.filter((c) => !c.resolved);
 
+  const candidateFootages = useMemo(() => {
+    const varPreview = activeVar?.preview_mp4 ? [`export/${activeVar.preview_mp4}`] : [];
+    return Array.from(
+      new Set([
+        ...varPreview,
+        ...(project.finalizedFootagePath ? [project.finalizedFootagePath] : []),
+        ...project.previewVideos,
+        ...project.masterVideos,
+        ...project.colorSyncFiles,
+        ...project.rawFiles,
+      ]),
+    );
+  }, [activeVar, project]);
+
+  useEffect(() => {
+    const preferred =
+      (activeVar?.preview_mp4 ? `export/${activeVar.preview_mp4}` : "") ||
+      project.finalizedFootagePath ||
+      candidateFootages[0] ||
+      "";
+    if (preferred && !candidateFootages.includes(selectedFootagePath)) {
+      setSelectedFootagePath(preferred);
+    } else if (!selectedFootagePath && preferred) {
+      setSelectedFootagePath(preferred);
+    }
+  }, [activeVar?.id, project.finalizedFootagePath, candidateFootages, selectedFootagePath]);
+
   const formatStoryboardFeedback = () => {
     const lines: string[] = [];
     for (const c of openComments) {
@@ -148,18 +191,50 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
     return lines.join("\n");
   };
 
+  const handleFinalizeAndWatch = async () => {
+    const varId = activeVar?.id || project.lockedVariationId || "default";
+    if (expandPrompt.trim()) {
+      await onSaveStoryboardComment({
+        storyboardPath: currentHtml,
+        variationId: varId,
+        comment: expandPrompt.trim(),
+      });
+      setExpandPrompt("");
+    }
+    await onFinalizeStoryboard({
+      variationId: varId,
+      footagePath: selectedFootagePath || undefined,
+      openInWatch: true,
+    });
+    onNotice(`Finalized ${varId}${selectedFootagePath ? ` (${selectedFootagePath.split("/").pop()})` : ""} — ready in Watch to expand edits.`);
+  };
+
   const handleLockAndRender = async () => {
     const varId = activeVar?.id || project.lockedVariationId || "default";
-    await onLockVariation(varId);
+    if (expandPrompt.trim()) {
+      await onSaveStoryboardComment({
+        storyboardPath: currentHtml,
+        variationId: varId,
+        comment: expandPrompt.trim(),
+      });
+      setExpandPrompt("");
+    }
+    await onFinalizeStoryboard({
+      variationId: varId,
+      footagePath: selectedFootagePath || undefined,
+      openInWatch: false,
+    });
     const feedback = formatStoryboardFeedback();
     const extra = feedback ? `\n\nStoryboard Comments & Beat Diffs:\n${feedback}` : "";
+    const expansion = expandPrompt.trim() ? `\nExpansion request: ${expandPrompt.trim()}` : "";
+    const footageLine = selectedFootagePath ? `\nFinalized Footage: ${selectedFootagePath}` : "";
     const brief = buildAgentBrief(
       workspaceRoot,
       project,
       skills,
       executionMode,
       modelProfile,
-      `Task: Style Locked! Render the full master video for project "${project.id}".\nLocked Variation: ${varId} (${activeVar?.name || "selected style"})${extra}\nFollow the Stutter-Proof Zero-Drift backbone (1.00x native frame pass-through, cuts hidden inside B-roll, integer frame rendering, preloaded fonts, closed-GOP VBV H.264), run full QC verification, and push results back with load_qc_report.`,
+      `Task: Finalize footage & expand full edits for project "${project.id}".\nLocked Variation: ${varId} (${activeVar?.name || "selected style"})${footageLine}${expansion}${extra}\nFollow the Stutter-Proof Zero-Drift backbone (1.00x native frame pass-through, cuts hidden inside B-roll, integer frame rendering, preloaded fonts, closed-GOP VBV H.264), run full QC verification, and push results back with load_qc_report.`,
     );
     await dispatchToAgent(app, brief, { onNotice });
   };
@@ -240,11 +315,73 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
           <button className="btn btn-sm" onClick={handleVariantSprint}>
             <Zap size={12} /> Variant sprint
           </button>
-          <button className="btn btn-sm btn-primary" onClick={handleLockAndRender}>
-            <Check size={12} /> Lock style &amp; render
-          </button>
         </div>
       </div>
+
+      {/* Finalize Footage from Storyboard & Expand Edits */}
+      <section className="surface-block stack-sm">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <strong style={{ fontSize: 13.5 }}>Finalize footage &amp; expand edits</strong>
+          {project.lockedVariationId && (
+            <span className="scope-badge">
+              Finalized: {project.lockedVariationId}
+              {project.finalizedFootagePath ? ` · ${project.finalizedFootagePath.split("/").pop()}` : ""}
+            </span>
+          )}
+        </div>
+        <div className="row">
+          {variations.length > 0 && (
+            <select
+              className="select select-compact"
+              value={activeVar?.id || ""}
+              onChange={(e) => setSelectedVarId(e.target.value)}
+              aria-label="Storyboard variation to finalize"
+            >
+              {variations.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.number ? `${v.number} · ` : ""}{v.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            className="select select-compact"
+            style={{ flex: "1 1 180px", minWidth: 140 }}
+            value={selectedFootagePath}
+            onChange={(e) => setSelectedFootagePath(e.target.value)}
+            aria-label="Footage to finalize"
+          >
+            {candidateFootages.length === 0 ? (
+              <option value="">No footage files found yet</option>
+            ) : (
+              candidateFootages.map((fp) => (
+                <option key={fp} value={fp}>
+                  {fp}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+        <div className="row">
+          <input
+            className="input"
+            style={{ flex: "1 1 200px", minWidth: 0 }}
+            placeholder="Expand edits instructions (optional: pacing, B-roll additions, caption tweaks)..."
+            value={expandPrompt}
+            onChange={(e) => setExpandPrompt(e.target.value)}
+          />
+          <button
+            className="btn btn-sm"
+            onClick={handleFinalizeAndWatch}
+            title="Lock this variation & footage and open directly in Watch to expand edits frame-by-frame"
+          >
+            <Film size={12} /> Finalize &amp; open in Watch
+          </button>
+          <button className="btn btn-sm btn-primary" onClick={handleLockAndRender}>
+            <Check size={12} /> Finalize &amp; expand full edit
+          </button>
+        </div>
+      </section>
 
       {subView === "html" ? (
         currentHtml ? (
@@ -300,16 +437,34 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
                       </div>
                       {v.tagline && <div className="muted" style={{ whiteSpace: "normal" }}>{v.tagline}</div>}
                       {v.palette && <div className="muted" style={{ whiteSpace: "normal" }}>{v.palette}</div>}
-                      {previewRel && (
+                      {(previewRel || true) && (
                         <div className="row" style={{ marginTop: 4 }}>
+                          {previewRel && (
+                            <button
+                              className="btn btn-sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onWatchPreview(previewRel);
+                              }}
+                            >
+                              <Play size={12} /> Watch preview
+                            </button>
+                          )}
                           <button
-                            className="btn btn-sm"
-                            onClick={(e) => {
+                            className="btn btn-sm btn-primary"
+                            onClick={async (e) => {
                               e.stopPropagation();
-                              onWatchPreview(previewRel);
+                              setSelectedVarId(v.id);
+                              if (previewRel) setSelectedFootagePath(previewRel);
+                              await onFinalizeStoryboard({
+                                variationId: v.id,
+                                footagePath: previewRel || selectedFootagePath || undefined,
+                                openInWatch: false,
+                              });
+                              onNotice(`Finalized ${v.name}.`);
                             }}
                           >
-                            <Play size={12} /> Watch preview
+                            <Check size={12} /> Finalize
                           </button>
                         </div>
                       )}
