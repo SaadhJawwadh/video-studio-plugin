@@ -50,6 +50,7 @@ export const VIDEO_MODES: Array<{ id: VideoModeId; short: string; label: string;
 ];
 
 export const ANNOTATION_TAGS: Array<{ id: string; label: string; color: string }> = [
+  { id: "general", label: "Overall / General", color: "#64748b" },
   { id: "cut", label: "Cut / Trim", color: "#ef4444" },
   { id: "hide_broll", label: "Hide in B-Roll", color: "#f97316" },
   { id: "diagram", label: "Diagram / Visual", color: "#10b981" },

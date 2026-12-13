@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useApp, useDocumentTheme, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import type {
+  AnnotationScope,
   AnnotationTag,
   ExecutionMode,
   ModelProfile,
@@ -488,7 +489,8 @@ export default function App() {
             }}
             onSaveAnnotation={async (payload: {
               videoPath: string;
-              timeSec: number;
+              scope?: AnnotationScope;
+              timeSec?: number;
               endSec?: number;
               tag: AnnotationTag;
               note: string;

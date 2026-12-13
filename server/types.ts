@@ -6,6 +6,7 @@ export type ThemeSurface = "auto" | "dark" | "light";
 export type ThemeAccent = "antigravity" | "orange" | "amber" | "cobalt" | "emerald" | "crimson" | "mono";
 
 export type AnnotationTag =
+  | "general"
   | "cut"
   | "hide_broll"
   | "diagram"
@@ -13,6 +14,8 @@ export type AnnotationTag =
   | "audio"
   | "zoom"
   | "glitch";
+
+export type AnnotationScope = "precise" | "overall";
 
 export type SpatialShapeKind = "pin" | "box" | "arrow";
 
@@ -39,6 +42,7 @@ export interface SpatialOverlay {
 export interface VideoAnnotation {
   id: string;
   videoPath: string;
+  scope?: AnnotationScope;
   timeSec: number;
   endSec?: number;
   rawTimeSec?: number;

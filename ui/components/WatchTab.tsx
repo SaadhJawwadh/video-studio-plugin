@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { App } from "@modelcontextprotocol/ext-apps/react";
 import type {
+  AnnotationScope,
   AnnotationTag,
   ExecutionMode,
   ModelProfile,
@@ -58,7 +59,8 @@ interface WatchTabProps {
   onSelectVideo: (videoPath: string, comparePath?: string) => void;
   onSaveAnnotation: (payload: {
     videoPath: string;
-    timeSec: number;
+    scope?: AnnotationScope;
+    timeSec?: number;
     endSec?: number;
     tag: AnnotationTag;
     note: string;
@@ -130,6 +132,10 @@ export const WatchTab: React.FC<WatchTabProps> = ({
   const [inSec, setInSec] = useState<number | undefined>(undefined);
   const [outSec, setOutSec] = useState<number | undefined>(undefined);
   const [showResolved, setShowResolved] = useState(false);
+  const [overallNote, setOverallNote] = useState("");
+  const [overallTag, setOverallTag] = useState<AnnotationTag>("general");
+  const [noteScopeFilter, setNoteScopeFilter] = useState<"all" | "overall" | "precise">("all");
+  const [savingOverall, setSavingOverall] = useState(false);
 
   const [timeline, setTimeline] = useState<ProjectTimeline | null>(null);
   const [waveform, setWaveform] = useState<WaveformResponse | null>(null);
@@ -384,6 +390,23 @@ export const WatchTab: React.FC<WatchTabProps> = ({
     () => project.annotations.filter((a) => (showResolved ? true : !a.resolved)),
     [project.annotations, showResolved],
   );
+  const overallCount = useMemo(
+    () => activeAnnotations.filter((a) => a.scope === "overall").length,
+    [activeAnnotations],
+  );
+  const preciseCount = useMemo(
+    () => activeAnnotations.filter((a) => a.scope !== "overall").length,
+    [activeAnnotations],
+  );
+  const filteredAnnotations = useMemo(
+    () =>
+      noteScopeFilter === "all"
+        ? activeAnnotations
+        : activeAnnotations.filter((a) =>
+            noteScopeFilter === "overall" ? a.scope === "overall" : a.scope !== "overall",
+          ),
+    [activeAnnotations, noteScopeFilter],
+  );
   const openAnnotations = useMemo(
     () => project.annotations.filter((a) => !a.resolved),
     [project.annotations],
@@ -392,6 +415,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
     () =>
       openAnnotations.filter(
         (a) =>
+          a.scope !== "overall" &&
           a.spatial &&
           a.videoPath === currentVideo &&
           Math.abs(a.timeSec - currentTime) <= 0.9,
@@ -405,6 +429,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
     const end = outSec !== undefined && outSec > t ? outSec : undefined;
     await onSaveAnnotation({
       videoPath: currentVideo,
+      scope: "precise",
       timeSec: t,
       endSec: end,
       tag,
@@ -419,21 +444,49 @@ export const WatchTab: React.FC<WatchTabProps> = ({
     onNotice("Saved video mark.");
   };
 
+  const handleCreateOverallNote = async () => {
+    const trimmed = overallNote.trim();
+    if (!trimmed || savingOverall) return;
+    setSavingOverall(true);
+    try {
+      await onSaveAnnotation({
+        videoPath: currentVideo || project.id,
+        scope: "overall",
+        timeSec: 0,
+        tag: overallTag,
+        note: trimmed,
+      });
+      setOverallNote("");
+      onNotice("Saved overall video note.");
+    } finally {
+      setSavingOverall(false);
+    }
+  };
+
   const formatAnnotationSummary = () => {
-    const lines = openAnnotations.map((a) => {
-      const rng = a.endSec ? `${fmtTimecode(a.timeSec)}->${fmtTimecode(a.endSec)}` : fmtTimecode(a.timeSec);
-      const rawNote = a.rawTimeSec !== undefined ? ` (raw ${fmtTimecode(a.rawTimeSec)})` : "";
-      const sp = a.spatial
-        ? ` [${a.spatial.kind} @ ${a.spatial.px.x},${a.spatial.px.y}${
-            a.spatial.px.w ? ` ${a.spatial.px.w}x${a.spatial.px.h}` : ""
-          }]`
-        : "";
-      return `- [${a.tag}] ${rng}${rawNote} | ${a.videoPath}${sp}: ${a.note}`;
-    });
+    const overallLines = openAnnotations
+      .filter((a) => a.scope === "overall")
+      .map((a) => `- [OVERALL · ${a.tag}] | ${a.videoPath}: ${a.note}`);
+    const preciseLines = openAnnotations
+      .filter((a) => a.scope !== "overall")
+      .map((a) => {
+        const rng = a.endSec ? `${fmtTimecode(a.timeSec)}->${fmtTimecode(a.endSec)}` : fmtTimecode(a.timeSec);
+        const rawNote = a.rawTimeSec !== undefined ? ` (raw ${fmtTimecode(a.rawTimeSec)})` : "";
+        const sp = a.spatial
+          ? ` [${a.spatial.kind} @ ${a.spatial.px.x},${a.spatial.px.y}${
+              a.spatial.px.w ? ` ${a.spatial.px.w}x${a.spatial.px.h}` : ""
+            }]`
+          : "";
+        return `- [${a.tag}] ${rng}${rawNote} | ${a.videoPath}${sp}: ${a.note}`;
+      });
     const capLines = project.captionEdits.map(
       (c) => `- [caption #${c.index} ${fmtTimecode(c.editStart)}]: "${c.originalText}" -> "${c.newText}" (hl: "${c.newHl || ""}")`,
     );
-    return [...lines, ...capLines].join("\n");
+    const blocks: string[] = [];
+    if (overallLines.length) blocks.push("Overall video notes:\n" + overallLines.join("\n"));
+    if (preciseLines.length) blocks.push("Precise timestamp & spatial notes:\n" + preciseLines.join("\n"));
+    if (capLines.length) blocks.push("Caption edits:\n" + capLines.join("\n"));
+    return blocks.join("\n\n");
   };
 
   // Position floating comment card right next to the user's drawing without overflowing the stage
@@ -1008,25 +1061,27 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                   }}
                 />
               ))}
-              {project.annotations.map((ann) => (
-                <div
-                  key={ann.id}
-                  title={`[${ann.tag}] ${ann.note}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    seekTo(ann.timeSec);
-                  }}
-                  style={{
-                    position: "absolute",
-                    top: 4,
-                    width: 8,
-                    height: 16,
-                    borderRadius: 3,
-                    left: `calc(${(ann.timeSec / totalDur) * 100}% - 4px)`,
-                    background: ann.resolved ? "var(--vs-text-2)" : "var(--vs-accent-fill)",
-                  }}
-                />
-              ))}
+              {project.annotations
+                .filter((ann) => ann.scope !== "overall")
+                .map((ann) => (
+                  <div
+                    key={ann.id}
+                    title={`[${ann.tag}] ${ann.note}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      seekTo(ann.timeSec);
+                    }}
+                    style={{
+                      position: "absolute",
+                      top: 4,
+                      width: 8,
+                      height: 16,
+                      borderRadius: 3,
+                      left: `calc(${(ann.timeSec / totalDur) * 100}% - 4px)`,
+                      background: ann.resolved ? "var(--vs-text-2)" : "var(--vs-accent-fill)",
+                    }}
+                  />
+                ))}
             </div>
           </div>
         </div>
@@ -1079,6 +1134,23 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             {project.captionEdits.length ? ` · ${project.captionEdits.length} captions` : ""})
           </h3>
           <div className="row">
+            <div className="segmented" aria-label="Filter notes by scope">
+              {(
+                [
+                  ["all", `All (${activeAnnotations.length})`],
+                  ["overall", `Overall (${overallCount})`],
+                  ["precise", `Precise (${preciseCount})`],
+                ] as const
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  className={`seg-btn ${noteScopeFilter === k ? "active" : ""}`}
+                  onClick={() => setNoteScopeFilter(k)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
             <label className="row muted" style={{ cursor: "pointer" }}>
               <input
                 type="checkbox"
@@ -1112,9 +1184,9 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                   executionMode,
                   modelProfile,
                   [
-                    `Apply these Video Studio edit annotations & caption diffs for project "${project.id}":`,
+                    `Apply these Video Studio edit notes & caption diffs for project "${project.id}":`,
                     summary,
-                    `Use get_pending_annotations(projectId="${project.id}") to read exact coordinates/raw timestamps, apply edits cleanly, verify QC, and call mark_annotations_resolved when complete.`,
+                    `Use get_pending_annotations(projectId="${project.id}") to read overallNotes + exact coordinates/raw timestamps in preciseAnnotations, apply edits cleanly, verify QC, and call mark_annotations_resolved when complete.`,
                   ].join("\n\n"),
                 );
                 await dispatchToAgent(app, brief, { onNotice });
@@ -1125,36 +1197,84 @@ export const WatchTab: React.FC<WatchTabProps> = ({
           </div>
         </div>
 
-        {activeAnnotations.length === 0 ? (
+        {/* Overall Video Note Composer */}
+        <div className="overall-note-bar">
+          <select
+            className="select select-compact"
+            value={overallTag}
+            onChange={(e) => setOverallTag(e.target.value as AnnotationTag)}
+            aria-label="Overall note category"
+          >
+            {ANNOTATION_TAGS.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          <input
+            className="input"
+            style={{ flex: "1 1 200px", minWidth: 0 }}
+            placeholder="Add an overall video note (pacing, tone, color, audio mix)..."
+            value={overallNote}
+            onChange={(e) => setOverallNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleCreateOverallNote();
+              }
+            }}
+          />
+          <button
+            className="btn btn-sm btn-primary"
+            disabled={!overallNote.trim() || savingOverall}
+            onClick={handleCreateOverallNote}
+          >
+            {savingOverall ? "Saving..." : "+ Overall note"}
+          </button>
+        </div>
+
+        {filteredAnnotations.length === 0 ? (
           <div className="body-muted">
-            Click anywhere on the video to pin a point, or drag a focus box — your comment box pops up immediately right on the frame.
+            Click anywhere on the video to pin a precise point, drag a focus box, or add an overall video note above.
           </div>
         ) : (
           <div>
-            {activeAnnotations.map((a) => {
+            {filteredAnnotations.map((a) => {
               const tagObj = ANNOTATION_TAGS.find((t) => t.id === a.tag);
+              const isOverall = a.scope === "overall";
               return (
                 <div
                   key={a.id}
-                  className="hairline-row"
+                  className="hairline-row asset-row"
                   style={{ opacity: a.resolved ? 0.52 : 1 }}
                 >
                   <div
-                    style={{ cursor: "pointer", flex: 1, minWidth: 0 }}
+                    className="asset-info"
+                    style={{ cursor: isOverall ? "default" : "pointer" }}
                     onClick={() => {
+                      if (isOverall) {
+                        if (a.videoPath && a.videoPath !== currentVideo && allVideos.includes(a.videoPath)) {
+                          onSelectVideo(a.videoPath);
+                        }
+                        return;
+                      }
                       if (a.videoPath !== currentVideo) onSelectVideo(a.videoPath);
                       seekTo(a.timeSec);
                     }}
                   >
                     <div className="row" style={{ gap: 6 }}>
-                      <span className="num status-text accent">
-                        {fmtTimecode(a.timeSec)}
-                        {a.endSec ? ` → ${fmtTimecode(a.endSec)}` : ""}
-                      </span>
+                      {isOverall ? (
+                        <span className="scope-badge">Overall</span>
+                      ) : (
+                        <span className="num status-text accent">
+                          {fmtTimecode(a.timeSec)}
+                          {a.endSec ? ` → ${fmtTimecode(a.endSec)}` : ""}
+                        </span>
+                      )}
                       <span className="muted" style={{ fontWeight: 600 }}>
                         · {tagObj?.label || a.tag}
                       </span>
-                      {a.spatial && (
+                      {!isOverall && a.spatial && (
                         <span className="num muted">
                           {a.spatial.kind} ({a.spatial.px.x},{a.spatial.px.y})
                         </span>
@@ -1162,7 +1282,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                     </div>
                     <div style={{ marginTop: 2 }}>{a.note}</div>
                   </div>
-                  <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                  <div className="row asset-actions" style={{ gap: 4 }}>
                     <button
                       className="btn btn-sm btn-ghost"
                       onClick={() => onToggleResolved(a.id)}

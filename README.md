@@ -112,7 +112,7 @@ npm run init-workspace -- --workspace /path/to/VideoStudioWorkspace
 
 - **5-Tab Studio Pipeline**:
   - **Ingest**: Streaming multi-file uploads via local companion HTTP server (`127.0.0.1:47821`), local file copy/move import, Mode 1–6 selector, asset manager with **Reveal** and safe file deletion, scratch cleanup, and on-demand **Reset workspace**.
-  - **Watch**: Frame-accurate playback (`J/K/L`, step frame, speed), direct canvas pin/box/arrow spatial annotation with floating inline comments, A/B wipe compare, safe-zone overlays, 4-lane visual timeline (50ms RMS waveform, cutaways, clickable captions, foley cues), and inline caption editing.
+  - **Watch**: Frame-accurate playback (`J/K/L`, step frame, speed), direct canvas pin/box/arrow spatial annotation with floating inline comments, **overall video notes** (pacing, tone, color, audio mix) alongside precise timestamp marks, A/B wipe compare, safe-zone overlays, 4-lane visual timeline (50ms RMS waveform, cutaways, clickable captions, foley cues), and inline caption editing.
   - **Storyboard**: Live HTML storyboard preview paired with beat diff editor and inline comments.
   - **QC**: Stage progress bar, automated `ffprobe` cadence (`badDt`, B-frames, `PTS != DTS`), 1s peak bitrate & `ebur128` LUFS scorecard, anomaly timestamps, and 3-slice audio QC player.
   - **Publish & Layer Studio**: Reference frame capture, 9:16 thumbnail inspector with IG 3:4 / 4:5 crop masks, YouTube `>`/`<` linter, and live **Layer & SVG Studio**.

@@ -9,7 +9,7 @@ When working on any video editing, storyboard, QC, thumbnail, or publishing task
    - After rendering or auditing a video, call `load_qc_report` with full cadence/freeze/bitrate/LUFS metrics and any flagged anomaly timestamps.
 
 2. **Resolve Annotations, Storyboard Comments & Inline Diffs Precisely:**
-   - Whenever the user references Video Studio marks, notes, storyboard feedback, or context pills, call `get_pending_annotations` first to retrieve exact Edit + Raw timestamps, `1080x1920` spatial `(x, y, w, h)` pin/box/arrow coordinates, inline caption edits, storyboard beat diffs, and open storyboard comments.
+   - Whenever the user references Video Studio marks, overall video notes, storyboard feedback, or context pills, call `get_pending_annotations` first to retrieve overall video notes (`overallNotes`), exact Edit + Raw timestamps, `1080x1920` spatial `(x, y, w, h)` pin/box/arrow coordinates (`preciseAnnotations`), inline caption edits, storyboard beat diffs, and open storyboard comments.
    - After implementing edits and verifying them, call `mark_annotations_resolved` with the handled annotation and storyboard comment IDs.
 
 3. **Honor the Dynamic Skill Selector:**

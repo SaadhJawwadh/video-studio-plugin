@@ -17,6 +17,7 @@ import { runQuickQcAudit } from "./qc.js";
 import { discoverAllSkills } from "./skills.js";
 import { MODE_SKILL_DEFAULTS, StateStore, createEmptyProject } from "./state.js";
 import type {
+  AnnotationScope,
   AnnotationTag,
   ExecutionMode,
   ModelProfile,
@@ -445,7 +446,11 @@ async function main() {
       if (!proj) {
         return makeErrorResult(`Project not found: ${pid}`);
       }
-      const openAnnotations = proj.annotations.filter((a) => !a.resolved);
+      const openAnnotations = proj.annotations
+        .filter((a) => !a.resolved)
+        .map((a) => ({ ...a, scope: (a.scope ?? "precise") as AnnotationScope }));
+      const overallNotes = openAnnotations.filter((a) => a.scope === "overall");
+      const preciseAnnotations = openAnnotations.filter((a) => a.scope !== "overall");
       const openStoryboardComments = (proj.storyboardComments ?? []).filter((c) => !c.resolved);
       const allSkills = discoverAllSkills(state.activeWorkspace, true);
       const selectedSkillDetails = proj.selectedSkills.map((id) => {
@@ -465,6 +470,8 @@ async function main() {
         selectedSkills: selectedSkillDetails,
         lockedVariationId: proj.lockedVariationId,
         openAnnotations,
+        overallNotes,
+        preciseAnnotations,
         captionEdits: proj.captionEdits,
         beatDiffs: proj.beatDiffs,
         openStoryboardComments,
@@ -933,13 +940,14 @@ async function main() {
     server,
     "app_save_annotation",
     {
-      description: "Save a new timestamp, range, or spatially pinned annotation on a video.",
+      description: "Save a new overall video note or precise timestamp, range, or spatially pinned annotation.",
       inputSchema: {
         projectId: z.string(),
         videoPath: z.string(),
-        timeSec: z.number(),
+        scope: z.enum(["precise", "overall"]).optional(),
+        timeSec: z.number().optional(),
         endSec: z.number().optional(),
-        tag: z.enum(["cut", "hide_broll", "diagram", "caption", "audio", "zoom", "glitch"]),
+        tag: z.enum(["general", "cut", "hide_broll", "diagram", "caption", "audio", "zoom", "glitch"]),
         note: z.string(),
         spatial: z
           .object({
@@ -967,21 +975,27 @@ async function main() {
       const current = store.getState();
       const proj = current.projects[args.projectId];
       if (!proj) return makeErrorResult(`Project not found: ${args.projectId}`);
-      const timeline = loadProjectTimeline(current.activeWorkspace, proj);
-      const rawTimeSec = mapEditToRaw(args.timeSec, timeline.segments);
-      const rawEndSec = args.endSec !== undefined ? mapEditToRaw(args.endSec, timeline.segments) : undefined;
+      const isOverall = args.scope === "overall";
+      const t = isOverall ? 0 : (args.timeSec ?? 0);
+      const timeline = isOverall ? null : loadProjectTimeline(current.activeWorkspace, proj);
+      const rawTimeSec = isOverall || !timeline ? undefined : mapEditToRaw(t, timeline.segments);
+      const rawEndSec =
+        !isOverall && timeline && args.endSec !== undefined
+          ? mapEditToRaw(args.endSec, timeline.segments)
+          : undefined;
 
       const newAnn: VideoAnnotation = {
         id: `ann-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         videoPath: args.videoPath,
-        timeSec: Number(args.timeSec.toFixed(3)),
-        endSec: args.endSec !== undefined ? Number(args.endSec.toFixed(3)) : undefined,
+        scope: isOverall ? "overall" : "precise",
+        timeSec: Number(t.toFixed(3)),
+        endSec: !isOverall && args.endSec !== undefined ? Number(args.endSec.toFixed(3)) : undefined,
         rawTimeSec,
         rawEndSec,
-        frameNumber: Math.round(args.timeSec * 30),
+        frameNumber: isOverall ? 0 : Math.round(t * 30),
         tag: args.tag as AnnotationTag,
         note: args.note.trim(),
-        spatial: args.spatial as SpatialOverlay | undefined,
+        spatial: isOverall ? undefined : (args.spatial as SpatialOverlay | undefined),
         resolved: false,
         createdAt: new Date().toISOString(),
       };
