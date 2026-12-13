@@ -323,15 +323,17 @@ export const QcTab: React.FC<QcTabProps> = ({
                   }
                 />
               </label>
-              {[5, 10, 15, 30].map((d) => (
-                <button
-                  key={d}
-                  className={`btn btn-sm ${rangeDurSec === d ? "btn-primary" : ""}`}
-                  onClick={() => setRangeDurSec(d)}
-                >
-                  {d}s
-                </button>
-              ))}
+              <div className="segmented" aria-label="Duration presets">
+                {[5, 10, 15, 30].map((d) => (
+                  <button
+                    key={d}
+                    className={`seg-btn ${rangeDurSec === d ? "active" : ""}`}
+                    onClick={() => setRangeDurSec(d)}
+                  >
+                    {d}s
+                  </button>
+                ))}
+              </div>
               <span className="num muted">
                 {fmtTimecode(rangeStartSec)} → {fmtTimecode(effectiveRangeEnd)} / {fmtTimecode(duration)}
               </span>
@@ -341,7 +343,7 @@ export const QcTab: React.FC<QcTabProps> = ({
 
         {qc && targetVideo && qc.videoPath !== targetVideo && (
           <div className="status-text warn">
-            Showing previous report for <span className="path-text">{qc.videoPath}</span> — click
+            Showing previous report for <span className="path-text">{qc.videoPath}</span>. Click
             &ldquo;Run automated QC&rdquo; to audit <span className="path-text">{targetVideo}</span>.
           </div>
         )}

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Camera,
   Check,
+  Copy,
   FolderOpen,
   Image as ImageIcon,
   Layers,
@@ -124,6 +125,16 @@ export const PublishTab: React.FC<PublishTabProps> = ({
     };
     setMeta((prev) => ({ ...prev, ...patch }));
     await onSavePublishMeta(patch);
+  };
+
+  const copyField = async (label: string, text: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotice(`Copied ${label}.`);
+    } catch {
+      onNotice(`Could not copy ${label}.`);
+    }
   };
 
   const handleGenerateThumb = async () => {
@@ -287,24 +298,30 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                 </div>
               </div>
 
-              <div className="row">
-                <input
-                  className="input"
-                  style={{ flex: "1 1 180px", minWidth: 0 }}
-                  placeholder="3-5 word thumbnail hook (e.g. Data Science in 8 Steps)"
-                  value={meta.hookHeadline}
-                  onChange={(e) => setMeta({ ...meta, hookHeadline: e.target.value })}
-                />
-                <button
-                  className="btn btn-sm"
-                  onClick={() => handleHydraGenSuggest("hooks")}
-                  title="Generate 4-5 clickable thumbnail hook options using HydraGen (Flash)"
-                >
-                  <Zap size={12} /> HydraGen hooks
-                </button>
-                <button className="btn btn-primary" onClick={handleGenerateThumb}>
-                  <Sparkles size={13} /> Generate thumbnail
-                </button>
+              <div className="field-group">
+                <label className="field-label" htmlFor="thumb-hook-input">
+                  Thumbnail hook (3–5 words)
+                </label>
+                <div className="row">
+                  <input
+                    id="thumb-hook-input"
+                    className="input"
+                    style={{ flex: "1 1 180px", minWidth: 0 }}
+                    placeholder="e.g. Data Science in 8 Steps"
+                    value={meta.hookHeadline}
+                    onChange={(e) => setMeta({ ...meta, hookHeadline: e.target.value })}
+                  />
+                  <button
+                    className="btn btn-sm btn-tonal"
+                    onClick={() => handleHydraGenSuggest("hooks")}
+                    title="Generate 4–5 clickable thumbnail hook options using HydraGen (Flash)"
+                  >
+                    <Zap size={12} /> HydraGen hooks
+                  </button>
+                  <button className="btn btn-primary" onClick={handleGenerateThumb}>
+                    <Sparkles size={13} /> Generate thumbnail
+                  </button>
+                </div>
               </div>
 
               {meta.thumbnailHookOptions && meta.thumbnailHookOptions.length > 0 && (
@@ -409,7 +426,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
 
               <div className="row" style={{ justifyContent: "center" }}>
                 <button
-                  className="btn btn-sm btn-primary"
+                  className="btn btn-sm btn-tonal"
                   onClick={async () => {
                     if (project.svgAssets.length === 0) {
                       await onCreateEditableSvg(thumbPath || undefined);
@@ -457,7 +474,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                   HydraGen (fast)
                 </label>
                 <button
-                  className="btn btn-sm btn-primary"
+                  className="btn btn-sm btn-tonal"
                   onClick={() => handleHydraGenSuggest("all")}
                 >
                   <Zap size={12} /> {useHydraGen ? "HydraGen: Suggest & fill" : "Suggest & fill"}
@@ -469,7 +486,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
               <div className="stack-sm">
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span className="muted" style={{ fontWeight: 600 }}>
-                    Generated options ({meta.copyOptions.length}) — click to auto-fill
+                    Generated options ({meta.copyOptions.length}) · click to auto-fill
                   </span>
                   <button
                     className="btn btn-sm btn-ghost"
@@ -513,92 +530,161 @@ export const PublishTab: React.FC<PublishTabProps> = ({
               </div>
             )}
 
-            <div className="grid-2">
-              <div className="stack-sm">
-                <input
-                  className="input"
-                  placeholder="YouTube title"
-                  value={meta.title}
-                  onChange={(e) => setMeta({ ...meta, title: e.target.value })}
-                />
-                <textarea
-                  className="textarea"
-                  rows={4}
-                  placeholder="YouTube description (uses → instead of >/<)"
-                  value={meta.description}
-                  onChange={(e) => setMeta({ ...meta, description: e.target.value })}
-                />
-                {hasAngledBrackets && (
-                  <div className="row">
-                    <span className="status-text warn">
-                      YouTube rejects &lt; and &gt; brackets in descriptions
-                    </span>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() =>
-                        setMeta({
-                          ...meta,
-                          description: meta.description.replace(/>/g, "→").replace(/</g, "←"),
-                        })
-                      }
-                    >
-                      <Wand2 size={12} /> Replace with →
-                    </button>
+            <div className="grid-2" style={{ alignItems: "start" }}>
+              <div className="stack-md">
+                <div className="field-group">
+                  <div className="field-header">
+                    <label className="field-label" htmlFor="yt-title-input">
+                      YouTube title
+                    </label>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className="muted num">{meta.title.length}/100</span>
+                      {meta.title && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          style={{ padding: "2px 6px" }}
+                          onClick={() => copyField("YouTube title", meta.title)}
+                          title="Copy title"
+                        >
+                          <Copy size={11} /> Copy
+                        </button>
+                      )}
+                    </div>
                   </div>
-                )}
+                  <input
+                    id="yt-title-input"
+                    className="input"
+                    placeholder="Concise, high-CTR Shorts title"
+                    value={meta.title}
+                    onChange={(e) => setMeta({ ...meta, title: e.target.value })}
+                  />
+                </div>
+
+                <div className="field-group">
+                  <div className="field-header">
+                    <label className="field-label" htmlFor="yt-desc-input">
+                      YouTube description
+                    </label>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className="muted num">{meta.description.length} chars</span>
+                      {meta.description && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          style={{ padding: "2px 6px" }}
+                          onClick={() => copyField("YouTube description", meta.description)}
+                          title="Copy description"
+                        >
+                          <Copy size={11} /> Copy
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <textarea
+                    id="yt-desc-input"
+                    className="textarea"
+                    rows={4}
+                    placeholder="Uses → instead of >/<"
+                    value={meta.description}
+                    onChange={(e) => setMeta({ ...meta, description: e.target.value })}
+                  />
+                  {hasAngledBrackets && (
+                    <div className="row">
+                      <span className="status-text warn">
+                        YouTube rejects &lt; and &gt; brackets in descriptions
+                      </span>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() =>
+                          setMeta({
+                            ...meta,
+                            description: meta.description.replace(/>/g, "→").replace(/</g, "←"),
+                          })
+                        }
+                      >
+                        <Wand2 size={12} /> Replace with →
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="stack-sm">
+              <div className="field-group" style={{ height: "100%" }}>
+                <div className="field-header">
+                  <label className="field-label" htmlFor="fb-caption-input">
+                    Facebook Reels caption &amp; hashtags
+                  </label>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="muted num">{meta.fbCaption.length} chars</span>
+                    {meta.fbCaption && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        style={{ padding: "2px 6px" }}
+                        onClick={() => copyField("Facebook Reels caption", meta.fbCaption)}
+                        title="Copy caption"
+                      >
+                        <Copy size={11} /> Copy
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <textarea
+                  id="fb-caption-input"
                   className="textarea"
-                  rows={2}
-                  placeholder="Facebook Reels caption & hashtags"
+                  rows={7}
+                  style={{ flex: 1, minHeight: 158 }}
+                  placeholder="Engaging Reels hook + #hashtags"
                   value={meta.fbCaption}
                   onChange={(e) => setMeta({ ...meta, fbCaption: e.target.value })}
                 />
-                <div className="row">
-                  <label className="row">
-                    <span className="muted">Visibility:</span>
-                    <select
-                      className="select select-compact"
-                      value={meta.visibility}
-                      onChange={(e) =>
-                        setMeta({
-                          ...meta,
-                          visibility: e.target.value as PublishMeta["visibility"],
-                        })
-                      }
-                    >
-                      <option value="Private">Private (default safe)</option>
-                      <option value="Unlisted">Unlisted</option>
-                      <option value="Public">Public</option>
-                    </select>
-                  </label>
-                  <label className="row">
-                    <span className="muted">Audience:</span>
-                    <select
-                      className="select select-compact"
-                      value={meta.audience}
-                      onChange={(e) =>
-                        setMeta({
-                          ...meta,
-                          audience: e.target.value as PublishMeta["audience"],
-                        })
-                      }
-                    >
-                      <option value="Not made for kids">Not made for kids</option>
-                      <option value="Made for kids">Made for kids</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="row" style={{ justifyContent: "flex-end", marginTop: 6 }}>
-                  <button className="btn btn-sm" onClick={() => onSavePublishMeta(meta)}>
-                    <Save size={12} /> Save draft
-                  </button>
-                  <button className="btn btn-primary" onClick={handlePrepPublish}>
-                    Stage YouTube &amp; FB upload
-                  </button>
-                </div>
+              </div>
+            </div>
+
+            <div className="section-footer">
+              <div className="row">
+                <label className="row">
+                  <span className="field-label">Visibility</span>
+                  <select
+                    className="select select-compact"
+                    value={meta.visibility}
+                    onChange={(e) =>
+                      setMeta({
+                        ...meta,
+                        visibility: e.target.value as PublishMeta["visibility"],
+                      })
+                    }
+                  >
+                    <option value="Private">Private (default safe)</option>
+                    <option value="Unlisted">Unlisted</option>
+                    <option value="Public">Public</option>
+                  </select>
+                </label>
+                <label className="row">
+                  <span className="field-label">Audience</span>
+                  <select
+                    className="select select-compact"
+                    value={meta.audience}
+                    onChange={(e) =>
+                      setMeta({
+                        ...meta,
+                        audience: e.target.value as PublishMeta["audience"],
+                      })
+                    }
+                  >
+                    <option value="Not made for kids">Not made for kids</option>
+                    <option value="Made for kids">Made for kids</option>
+                  </select>
+                </label>
+              </div>
+              <div className="row">
+                <button className="btn btn-sm" onClick={() => onSavePublishMeta(meta)}>
+                  <Save size={12} /> Save draft
+                </button>
+                <button className="btn btn-primary" onClick={handlePrepPublish}>
+                  Stage YouTube &amp; FB upload
+                </button>
               </div>
             </div>
           </section>

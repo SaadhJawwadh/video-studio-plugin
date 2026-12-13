@@ -1116,17 +1116,25 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                 setOutSec(v !== undefined && Number.isFinite(v) ? v : undefined);
               }}
             />
-            {[3, 5, 10, 15].map((secLen) => (
-              <button
-                key={secLen}
-                className="btn btn-sm"
-                disabled={!srcA}
-                onClick={() => applyPresetDuration(secLen)}
-                title={`Select ${secLen}s check window from playhead or In point`}
-              >
-                +{secLen}s
-              </button>
-            ))}
+            <div className="segmented" aria-label="Quick check duration presets">
+              {[3, 5, 10, 15].map((secLen) => (
+                <button
+                  key={secLen}
+                  className={`seg-btn ${
+                    inSec !== undefined &&
+                    outSec !== undefined &&
+                    Math.abs(outSec - inSec - secLen) < 0.05
+                      ? "active"
+                      : ""
+                  }`}
+                  disabled={!srcA}
+                  onClick={() => applyPresetDuration(secLen)}
+                  title={`Select ${secLen}s check window from playhead or In point`}
+                >
+                  +{secLen}s
+                </button>
+              ))}
+            </div>
             <button
               className={`btn btn-sm ${loopRange && hasValidRange ? "btn-primary" : ""}`}
               disabled={!hasValidRange || !srcA}
@@ -1513,7 +1521,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             }}
           />
           <button
-            className="btn btn-sm btn-primary"
+            className="btn btn-sm btn-tonal"
             disabled={!overallNote.trim() || savingOverall}
             onClick={handleCreateOverallNote}
           >

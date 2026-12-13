@@ -451,7 +451,7 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
                             </button>
                           )}
                           <button
-                            className="btn btn-sm btn-primary"
+                            className="btn btn-sm btn-tonal"
                             onClick={async (e) => {
                               e.stopPropagation();
                               setSelectedVarId(v.id);
@@ -689,7 +689,7 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
             }}
           />
           <button
-            className="btn btn-primary"
+            className="btn btn-sm btn-tonal"
             disabled={!commentText.trim()}
             onClick={async () => {
               await onSaveStoryboardComment({

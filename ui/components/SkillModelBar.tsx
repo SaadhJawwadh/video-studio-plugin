@@ -124,7 +124,10 @@ export const SkillModelBar: React.FC<SkillModelBarProps> = ({
     <>
       <header className="studio-topbar">
         <div className="topbar-left">
-          <span className="brand-mark">
+          <span
+            className="brand-mark"
+            title={sseConnected ? "Live workspace sync active" : "Reconnecting workspace sync"}
+          >
             <svg
               className="brand-logo-svg"
               viewBox="0 0 256 256"
@@ -136,10 +139,6 @@ export const SkillModelBar: React.FC<SkillModelBarProps> = ({
               <rect x="52" y="121" width="152" height="14" rx="7" fill="#FEF3C7" stroke="#EA580C" strokeWidth="3" />
               <path d="M170 60L175 73L188 78L175 83L170 96L165 83L152 78L165 73L170 60Z" fill="#F8FAFC" />
             </svg>
-            <span
-              className={`live-dot ${sseConnected ? "" : "offline"}`}
-              title={sseConnected ? "Live workspace sync active" : "Reconnecting workspace sync"}
-            />
             Video Studio
           </span>
 
