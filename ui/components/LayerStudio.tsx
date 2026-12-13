@@ -20,6 +20,7 @@ import type {
   SkillEntry,
 } from "../types";
 import { buildAgentBrief, dispatchToAgent } from "../utils";
+import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 
 interface ParsedLayer {
   idx: number;
@@ -169,6 +170,17 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
   const [interactionId, setInteractionId] = useState(project.publishMeta.lastInteractionId || "");
   const [nanoPrompt, setNanoPrompt] = useState("");
   const [saving, setSaving] = useState(false);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [canvasDrag, setCanvasDrag] = useState<{
+    startX: number;
+    startY: number;
+    origTx: number;
+    origTy: number;
+    idx: number;
+    scale: number;
+  } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
 
   useEffect(() => {
     if (!activeSvgPath && (project.publishMeta.layeredSvgPath || project.svgAssets[0])) {
@@ -242,6 +254,23 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
       }),
     );
     setSelectedIdx(null);
+  };
+
+  const reorderLayer = (fromChildIdx: number, toChildIdx: number) => {
+    if (fromChildIdx === toChildIdx) return;
+    setSvgText((prev) =>
+      mutateSvgXml(prev, (svgEl, children) => {
+        const fromEl = children[fromChildIdx];
+        const toEl = children[toChildIdx];
+        if (!fromEl || !toEl) return;
+        if (fromChildIdx < toChildIdx) {
+          svgEl.insertBefore(fromEl, toEl.nextSibling);
+        } else {
+          svgEl.insertBefore(fromEl, toEl);
+        }
+      }),
+    );
+    setSelectedIdx(toChildIdx);
   };
 
   const handleSaveSvg = async () => {
@@ -487,7 +516,37 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
       <div className="watch-workbench">
         {/* Left: Live 9:16 SVG Canvas + Mask Painter */}
         <div className="surface-block stack-md">
-          <div className="layer-canvas-wrap">
+          <div
+            className="layer-canvas-wrap"
+            style={{
+              cursor: toolMode === "select" && selectedLayer ? "grab" : undefined,
+            }}
+            onMouseDown={(e) => {
+              if (e.button !== 0 || toolMode !== "select" || !selectedLayer) return;
+              setCanvasDrag({
+                startX: e.clientX,
+                startY: e.clientY,
+                origTx: selectedLayer.tx,
+                origTy: selectedLayer.ty,
+                idx: selectedLayer.idx,
+                scale: selectedLayer.scale,
+              });
+            }}
+            onMouseMove={(e) => {
+              if (!canvasDrag || toolMode !== "select") return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const dx = Math.round(((e.clientX - canvasDrag.startX) * 1080) / rect.width);
+              const dy = Math.round(((e.clientY - canvasDrag.startY) * 1920) / rect.height);
+              updateLayerElement(canvasDrag.idx, (el) => {
+                el.setAttribute(
+                  "transform",
+                  buildTransform(canvasDrag.origTx + dx, canvasDrag.origTy + dy, canvasDrag.scale),
+                );
+              });
+            }}
+            onMouseUp={() => setCanvasDrag(null)}
+            onMouseLeave={() => setCanvasDrag(null)}
+          >
             {sanitizedSvg ? (
               <div
                 className="layer-svg-stage"
@@ -654,14 +713,67 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
                   return (
                     <div
                       key={lyr.id + lyr.idx}
-                      className="hairline-row"
+                      className={`hairline-row layer-row ${dragOverIdx === lyr.idx ? "drag-over" : ""}`}
+                      draggable
                       style={{
-                        cursor: "pointer",
+                        cursor: "grab",
                         background: active ? "var(--vs-accent-soft)" : "transparent",
                         padding: "7px 8px",
                         borderRadius: 6,
                       }}
                       onClick={() => setSelectedIdx(lyr.idx)}
+                      onDragStart={() => setDragIdx(lyr.idx)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragIdx !== null && dragIdx !== lyr.idx) setDragOverIdx(lyr.idx);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverIdx === lyr.idx) setDragOverIdx(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (dragIdx !== null) reorderLayer(dragIdx, lyr.idx);
+                        setDragIdx(null);
+                        setDragOverIdx(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragIdx(null);
+                        setDragOverIdx(null);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setSelectedIdx(lyr.idx);
+                        setCtxMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          header: lyr.name,
+                          items: [
+                            {
+                              label: lyr.visible ? "Hide layer" : "Show layer",
+                              onClick: () =>
+                                updateLayerElement(lyr.idx, (el) => {
+                                  if (lyr.visible) el.setAttribute("display", "none");
+                                  else el.removeAttribute("display");
+                                }),
+                            },
+                            { label: "Move up", onClick: () => moveLayer(lyr.idx, -1) },
+                            { label: "Move down", onClick: () => moveLayer(lyr.idx, 1) },
+                            {
+                              label: "Reset position & scale",
+                              onClick: () =>
+                                updateLayerElement(lyr.idx, (el) => {
+                                  el.removeAttribute("transform");
+                                }),
+                            },
+                            {
+                              label: "Delete layer",
+                              danger: true,
+                              separatorBefore: true,
+                              onClick: () => deleteLayer(lyr.idx),
+                            },
+                          ],
+                        });
+                      }}
                     >
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ fontWeight: 600 }}>{lyr.name}</div>
@@ -852,6 +964,7 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
           </section>
         </div>
       </div>
+      <ContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
     </div>
   );
 };

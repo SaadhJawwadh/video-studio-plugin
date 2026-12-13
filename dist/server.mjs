@@ -2657,6 +2657,8 @@ async function main() {
           audience: z.enum(["Not made for kids", "Made for kids"]).optional(),
           fbCaption: z.string().optional(),
           hookHeadline: z.string().optional(),
+          speakerRefPath: z.string().optional(),
+          brollRefPath: z.string().optional(),
           selectedThumbnailPath: z.string().optional(),
           thumbnailHookOptions: z.array(z.string()).optional(),
           copyOptions: z.array(

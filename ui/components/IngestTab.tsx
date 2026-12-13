@@ -22,6 +22,7 @@ import type {
   WorkspaceCleanupBucketId,
 } from "../types";
 import { VIDEO_MODES, buildAgentBrief, dispatchToAgent, formatBytesClient } from "../utils";
+import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import { WorkspaceResetPanel } from "./WorkspaceResetPanel";
 
 interface IngestTabProps {
@@ -99,22 +100,23 @@ export const IngestTab: React.FC<IngestTabProps> = ({
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
   const [confirmCleanScratch, setConfirmCleanScratch] = useState<"caches" | "all" | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
 
   const defaultCleanBytes = useMemo(
     () => workspaceUsage.filter((u) => u.defaultSelected).reduce((acc, u) => acc + u.bytes, 0),
     [workspaceUsage],
   );
 
-  const uploadSingleFile = (file: File) =>
+  const uploadSingleFile = (file: File, destDir = targetDir) =>
     new Promise<void>((resolve) => {
       const xhr = new XMLHttpRequest();
       const startTs = performance.now();
-      const url = `${mediaBaseUrl}/api/upload?token=${encodeURIComponent(mediaToken)}&projectId=${encodeURIComponent(project.id)}&targetDir=${encodeURIComponent(targetDir)}`;
+      const url = `${mediaBaseUrl}/api/upload?token=${encodeURIComponent(mediaToken)}&projectId=${encodeURIComponent(project.id)}&targetDir=${encodeURIComponent(destDir)}`;
 
       xhr.open("POST", url, true);
       xhr.setRequestHeader("X-Studio-Token", mediaToken);
       xhr.setRequestHeader("X-Filename", file.name);
-      xhr.setRequestHeader("X-Target-Dir", targetDir);
+      xhr.setRequestHeader("X-Target-Dir", destDir);
 
       xhr.upload.onprogress = (ev) => {
         if (!ev.lengthComputable) return;
@@ -142,14 +144,14 @@ export const IngestTab: React.FC<IngestTabProps> = ({
       xhr.send(file);
     });
 
-  const uploadFiles = async (files: FileList | null) => {
+  const uploadFiles = async (files: FileList | null, destDir = targetDir) => {
     if (!files || !files.length) return;
     if (!mediaBaseUrl) {
       onNotice("Local media server unavailable.");
       return;
     }
     for (const f of Array.from(files)) {
-      await uploadSingleFile(f);
+      await uploadSingleFile(f, destDir);
     }
     setUploadState(null);
     await onRefreshBootstrap();
@@ -419,17 +421,27 @@ export const IngestTab: React.FC<IngestTabProps> = ({
             <div className="segmented">
               {(
                 [
-                  ["all", "All"],
-                  ["raw", "Raw"],
-                  ["assets", "Pro clips"],
-                  ["reference", "References"],
-                  ["outputs", "Outputs"],
+                  ["all", "All", undefined],
+                  ["raw", "Raw", "raw_footage"],
+                  ["assets", "Pro clips", "assets/broll_clips"],
+                  ["reference", "References", "reference/style"],
+                  ["outputs", "Outputs", undefined],
                 ] as const
-              ).map(([k, lbl]) => (
+              ).map(([k, lbl, dropDir]) => (
                 <button
                   key={k}
                   className={`seg-btn ${assetFilter === k ? "active" : ""}`}
                   onClick={() => setAssetFilter(k)}
+                  title={dropDir ? `Click to filter · Drop files here to upload to ${dropDir}/` : undefined}
+                  onDragOver={dropDir ? (e) => e.preventDefault() : undefined}
+                  onDrop={
+                    dropDir
+                      ? (e) => {
+                          e.preventDefault();
+                          uploadFiles(e.dataTransfer.files, dropDir);
+                        }
+                      : undefined
+                  }
                 >
                   {lbl}
                 </button>
@@ -542,13 +554,56 @@ export const IngestTab: React.FC<IngestTabProps> = ({
               const isConfirming = confirmDeletePath === rel;
               const isDeleting = deletingPath === rel;
               return (
-                <div key={rel} className="hairline-row asset-row">
+                <div
+                  key={rel}
+                  className="hairline-row asset-row"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setCtxMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      header: rel.split("/").pop() || rel,
+                      items: [
+                        ...(playable ? [{ label: "Open in Watch", onClick: () => onWatchFile(rel) }] : []),
+                        ...(playable
+                          ? [{ label: "Audit stream (ffprobe)", onClick: () => onProbeFiles([rel]) }]
+                          : []),
+                        { label: "Reveal in Finder", onClick: () => onRevealFinder(rel) },
+                        {
+                          label: "Copy path",
+                          onClick: async () => {
+                            try {
+                              await navigator.clipboard.writeText(rel);
+                              onNotice(`Copied ${rel}`);
+                            } catch {
+                              // ignore
+                            }
+                          },
+                        },
+                        {
+                          label: "Delete asset",
+                          danger: true,
+                          separatorBefore: true,
+                          onClick: () => setConfirmDeletePath(rel),
+                        },
+                      ],
+                    });
+                  }}
+                >
                   <div className="asset-info">
                     <div className="row" style={{ gap: 6 }}>
                       <span className="muted" style={{ fontWeight: 700, textTransform: "capitalize" }}>
                         {group}
                       </span>
-                      <span className="path-text" style={{ fontWeight: 600 }}>
+                      <span
+                        className="path-text"
+                        style={{
+                          fontWeight: 600,
+                          cursor: playable ? "pointer" : "default",
+                        }}
+                        title={playable ? "Left-click to watch · Right-click for actions" : "Right-click for actions"}
+                        onClick={playable ? () => onWatchFile(rel) : undefined}
+                      >
                         {rel}
                       </span>
                     </div>
@@ -620,6 +675,7 @@ export const IngestTab: React.FC<IngestTabProps> = ({
           </div>
         )}
       </section>
+      <ContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
     </div>
   );
 };

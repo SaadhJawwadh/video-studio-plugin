@@ -22,6 +22,7 @@ import type {
   SkillEntry,
 } from "../types";
 import { buildAgentBrief, dispatchToAgent, fmtTimecode, mediaUrl } from "../utils";
+import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import { LayerStudio } from "./LayerStudio";
 
 interface PublishTabProps {
@@ -69,6 +70,10 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const [capturing, setCapturing] = useState(false);
   const [useHydraGen, setUseHydraGen] = useState(true);
   const [runInSideChat, setRunInSideChat] = useState(true);
+  const [enableYouTube, setEnableYouTube] = useState(true);
+  const [enableFacebook, setEnableFacebook] = useState(true);
+  const [dropHover, setDropHover] = useState<"speaker" | "broll" | "thumbnail" | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
 
   useEffect(() => {
     setMeta(project.publishMeta);
@@ -90,6 +95,14 @@ export const PublishTab: React.FC<PublishTabProps> = ({
     const workerNote = useHydraGen
       ? `Delegate this to the video-publishing-packager subagent on the HydraGen fast worker tier (Model: "flash").`
       : `Delegate this to the video-publishing-packager subagent using the configured model routing.`;
+    const targetPlatforms =
+      enableYouTube && enableFacebook
+        ? "YouTube Shorts and Facebook Reels"
+        : enableYouTube
+          ? "YouTube Shorts only"
+          : enableFacebook
+            ? "Facebook Reels only"
+            : "YouTube Shorts and Facebook Reels";
     const instruction =
       scope === "hooks"
         ? [
@@ -98,7 +111,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
             `Call set_publish_draft(projectId="${project.id}", autoFill=true, thumbnailHookOptions=[...], hookHeadline="<best option>") so the clickable hook chips and active thumbnail hook update live in Video Studio.`,
           ].join("\n")
         : [
-            `Task: Generate 3 distinct high-CTR publishing options (e.g. "Curiosity hook", "Direct takeaway", "Contrarian / Punchy") for "${project.id}" (target video: ${masterPath || project.title}).`,
+            `Task: Generate 3 distinct high-CTR publishing options (e.g. "Curiosity hook", "Direct takeaway", "Contrarian / Punchy") for "${project.id}" targeting ${targetPlatforms} (target video: ${masterPath || project.title}).`,
             workerNote,
             `Each option must include hookHeadline (3-5 words), title, YouTube description (using → instead of >/<), optional chapters, and fbCaption + hashtags.`,
             `Call set_publish_draft(projectId="${project.id}", autoFill=true, thumbnailHookOptions=[...], copyOptions=[...]) so the option cards and active fields auto-fill live in Video Studio.`,
@@ -155,7 +168,51 @@ export const PublishTab: React.FC<PublishTabProps> = ({
     await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
   };
 
-  const handlePrepPublish = async () => {
+  const uploadDroppedImage = async (
+    file: File,
+    targetDir: string,
+    role: "speaker" | "broll" | "thumbnail",
+  ) => {
+    if (!mediaBaseUrl) {
+      onNotice("Local media server unavailable for drag-and-drop upload.");
+      return;
+    }
+    try {
+      const resp = await fetch(
+        `${mediaBaseUrl}/api/upload?token=${encodeURIComponent(mediaToken)}&projectId=${encodeURIComponent(project.id)}&targetDir=${encodeURIComponent(targetDir)}`,
+        {
+          method: "POST",
+          headers: {
+            "X-Studio-Token": mediaToken,
+            "X-Filename": file.name,
+            "X-Target-Dir": targetDir,
+          },
+          body: file,
+        },
+      );
+      if (!resp.ok) {
+        onNotice(`Drop upload failed (${resp.status}).`);
+        return;
+      }
+      const res = (await resp.json()) as { relPath: string };
+      if (role === "speaker") {
+        setMeta((prev) => ({ ...prev, speakerRefPath: res.relPath }));
+        await onSavePublishMeta({ speakerRefPath: res.relPath });
+      } else if (role === "broll") {
+        setMeta((prev) => ({ ...prev, brollRefPath: res.relPath }));
+        await onSavePublishMeta({ brollRefPath: res.relPath });
+      } else {
+        setMeta((prev) => ({ ...prev, selectedThumbnailPath: res.relPath }));
+        await onSavePublishMeta({ selectedThumbnailPath: res.relPath });
+      }
+      await onRefreshBootstrap();
+      onNotice(`Updated ${role} image: ${res.relPath}`);
+    } catch {
+      onNotice("Failed to upload dropped image.");
+    }
+  };
+
+  const handleStageYouTube = async () => {
     await onSavePublishMeta(meta);
     const brief = buildAgentBrief(
       workspaceRoot,
@@ -164,11 +221,50 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       executionMode,
       modelProfile,
       [
-        `Task: Prepare YouTube Studio & Facebook Reels publishing for "${project.id}".`,
+        `Task: Stage YouTube Shorts upload ONLY for "${project.id}" (do NOT open or touch Facebook Reels).`,
         `Master Video: ${masterPath}`,
         `Thumbnail: ${thumbPath || "latest in export/thumbnails/"}`,
-        `Visibility: ${meta.visibility} | Audience: ${meta.audience}`,
         `Title: ${meta.title || project.title}`,
+        `Visibility: ${meta.visibility} | Audience: ${meta.audience}`,
+        `Enforce YouTube guardrails: replace >/< with →, respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}).`,
+      ].join("\n"),
+    );
+    await dispatchToAgent(app, brief, { onNotice });
+  };
+
+  const handleStageFacebook = async () => {
+    await onSavePublishMeta(meta);
+    const brief = buildAgentBrief(
+      workspaceRoot,
+      project,
+      skills,
+      executionMode,
+      modelProfile,
+      [
+        `Task: Stage Facebook Reels upload ONLY for "${project.id}" (do NOT open or touch YouTube Studio).`,
+        `Master Video: ${masterPath}`,
+        `Cover / Thumbnail: ${thumbPath || "latest in export/thumbnails/"}`,
+        `Caption: ${meta.fbCaption || meta.title || project.title}`,
+        `Never reload an already-open facebook.com/reels/create tab, and respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}).`,
+      ].join("\n"),
+    );
+    await dispatchToAgent(app, brief, { onNotice });
+  };
+
+  const handleStageBoth = async () => {
+    await onSavePublishMeta(meta);
+    const brief = buildAgentBrief(
+      workspaceRoot,
+      project,
+      skills,
+      executionMode,
+      modelProfile,
+      [
+        `Task: Stage BOTH YouTube Studio Shorts & Facebook Reels uploads for "${project.id}".`,
+        `Master Video: ${masterPath}`,
+        `Thumbnail: ${thumbPath || "latest in export/thumbnails/"}`,
+        `YouTube Visibility: ${meta.visibility} | Audience: ${meta.audience} | Title: ${meta.title || project.title}`,
+        `Facebook Caption: ${meta.fbCaption || meta.title || project.title}`,
         `Enforce YouTube guardrails: replace >/< with →, respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}), and never reload an already-open facebook.com/reels/create tab.`,
       ].join("\n"),
     );
@@ -267,8 +363,22 @@ export const PublishTab: React.FC<PublishTabProps> = ({
               </div>
 
               <div className="grid-2">
-                <div className="stack-sm">
-                  <div className="muted">Speaker reference</div>
+                <div
+                  className={`stack-sm drop-slot ${dropHover === "speaker" ? "dragging" : ""}`}
+                  style={{ padding: 4 }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDropHover("speaker");
+                  }}
+                  onDragLeave={() => setDropHover(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDropHover(null);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) uploadDroppedImage(f, `scratch/${project.id}_build/thumb_refs`, "speaker");
+                  }}
+                >
+                  <div className="muted">Speaker reference (drop image)</div>
                   {speakerRefUrl ? (
                     <img
                       src={`${speakerRefUrl}&t=${Date.now()}`}
@@ -277,13 +387,27 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                     />
                   ) : (
                     <div className="muted" style={{ padding: 20, textAlign: "center", background: "var(--vs-bg)", borderRadius: 8 }}>
-                      Pause on speaker in Watch and capture
+                      Pause in Watch &amp; capture, or drop image here
                     </div>
                   )}
                 </div>
 
-                <div className="stack-sm">
-                  <div className="muted">Diagram reference</div>
+                <div
+                  className={`stack-sm drop-slot ${dropHover === "broll" ? "dragging" : ""}`}
+                  style={{ padding: 4 }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDropHover("broll");
+                  }}
+                  onDragLeave={() => setDropHover(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDropHover(null);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) uploadDroppedImage(f, `scratch/${project.id}_build/thumb_refs`, "broll");
+                  }}
+                >
+                  <div className="muted">Diagram reference (drop image)</div>
                   {brollRefUrl ? (
                     <img
                       src={`${brollRefUrl}&t=${Date.now()}`}
@@ -292,7 +416,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                     />
                   ) : (
                     <div className="muted" style={{ padding: 20, textAlign: "center", background: "var(--vs-bg)", borderRadius: 8 }}>
-                      Pause on diagram in Watch and capture
+                      Pause in Watch &amp; capture, or drop image here
                     </div>
                   )}
                 </div>
@@ -385,44 +509,60 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                 </select>
               )}
 
-              {thumbUrl ? (
-                <div
-                  style={{
-                    position: "relative",
-                    width: 210,
-                    height: 373,
-                    margin: "0 auto",
-                    background: "#000",
-                    borderRadius: 8,
-                    overflow: "hidden",
-                    border: "1px solid var(--vs-border)",
-                  }}
-                >
-                  <img
-                    src={thumbUrl}
-                    alt="9:16 Thumbnail"
-                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                  />
-                  {coverMask !== "none" && (
-                    <svg className="overlay-svg" viewBox="0 0 1080 1920" preserveAspectRatio="none">
-                      <rect
-                        x="0"
-                        y={coverMask === "ig34" ? 240 : 285}
-                        width="1080"
-                        height={coverMask === "ig34" ? 1440 : 1350}
-                        fill="none"
-                        stroke="var(--vs-accent-fill)"
-                        strokeWidth="6"
-                        strokeDasharray="16 10"
-                      />
-                    </svg>
-                  )}
-                </div>
-              ) : (
-                <div className="body-muted" style={{ padding: 24, textAlign: "center" }}>
-                  No thumbnail in <span className="path-text">export/thumbnails/</span> yet.
-                </div>
-              )}
+              <div
+                className={`drop-slot ${dropHover === "thumbnail" ? "dragging" : ""}`}
+                style={{ padding: 4 }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDropHover("thumbnail");
+                }}
+                onDragLeave={() => setDropHover(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDropHover(null);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) uploadDroppedImage(f, "export/thumbnails", "thumbnail");
+                }}
+              >
+                {thumbUrl ? (
+                  <div
+                    style={{
+                      position: "relative",
+                      width: 210,
+                      height: 373,
+                      margin: "0 auto",
+                      background: "#000",
+                      borderRadius: 8,
+                      overflow: "hidden",
+                      border: "1px solid var(--vs-border)",
+                    }}
+                  >
+                    <img
+                      src={thumbUrl}
+                      alt="9:16 Thumbnail"
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
+                    {coverMask !== "none" && (
+                      <svg className="overlay-svg" viewBox="0 0 1080 1920" preserveAspectRatio="none">
+                        <rect
+                          x="0"
+                          y={coverMask === "ig34" ? 240 : 285}
+                          width="1080"
+                          height={coverMask === "ig34" ? 1440 : 1350}
+                          fill="none"
+                          stroke="var(--vs-accent-fill)"
+                          strokeWidth="6"
+                          strokeDasharray="16 10"
+                        />
+                      </svg>
+                    )}
+                  </div>
+                ) : (
+                  <div className="body-muted" style={{ padding: 24, textAlign: "center" }}>
+                    No thumbnail in <span className="path-text">export/thumbnails/</span> yet — drop an image here.
+                  </div>
+                )}
+              </div>
 
               <div className="row" style={{ justifyContent: "center" }}>
                 <button
@@ -505,6 +645,19 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                       <div
                         key={opt.id}
                         className={`copy-option-card ${isApplied ? "active" : ""}`}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setCtxMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            header: opt.angle,
+                            items: [
+                              { label: "Use & fill", onClick: () => applyCopyOption(opt) },
+                              { label: "Copy YouTube title", onClick: () => copyField("YouTube title", opt.title) },
+                              { label: "Copy Facebook caption", onClick: () => copyField("Facebook caption", opt.fbCaption) },
+                            ],
+                          });
+                        }}
                       >
                         <div className="row" style={{ justifyContent: "space-between" }}>
                           <span className="scope-badge">{opt.angle}</span>
@@ -531,165 +684,240 @@ export const PublishTab: React.FC<PublishTabProps> = ({
             )}
 
             <div className="grid-2" style={{ alignItems: "start" }}>
-              <div className="stack-md">
-                <div className="field-group">
-                  <div className="field-header">
-                    <label className="field-label" htmlFor="yt-title-input">
-                      YouTube title
-                    </label>
-                    <div className="row" style={{ gap: 6 }}>
-                      <span className="muted num">{meta.title.length}/100</span>
-                      {meta.title && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          style={{ padding: "2px 6px" }}
-                          onClick={() => copyField("YouTube title", meta.title)}
-                          title="Copy title"
-                        >
-                          <Copy size={11} /> Copy
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <input
-                    id="yt-title-input"
-                    className="input"
-                    placeholder="Concise, high-CTR Shorts title"
-                    value={meta.title}
-                    onChange={(e) => setMeta({ ...meta, title: e.target.value })}
-                  />
-                </div>
-
-                <div className="field-group">
-                  <div className="field-header">
-                    <label className="field-label" htmlFor="yt-desc-input">
-                      YouTube description
-                    </label>
-                    <div className="row" style={{ gap: 6 }}>
-                      <span className="muted num">{meta.description.length} chars</span>
-                      {meta.description && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          style={{ padding: "2px 6px" }}
-                          onClick={() => copyField("YouTube description", meta.description)}
-                          title="Copy description"
-                        >
-                          <Copy size={11} /> Copy
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <textarea
-                    id="yt-desc-input"
-                    className="textarea"
-                    rows={4}
-                    placeholder="Uses → instead of >/<"
-                    value={meta.description}
-                    onChange={(e) => setMeta({ ...meta, description: e.target.value })}
-                  />
-                  {hasAngledBrackets && (
-                    <div className="row">
-                      <span className="status-text warn">
-                        YouTube rejects &lt; and &gt; brackets in descriptions
-                      </span>
-                      <button
-                        className="btn btn-sm"
-                        onClick={() =>
-                          setMeta({
-                            ...meta,
-                            description: meta.description.replace(/>/g, "→").replace(/</g, "←"),
-                          })
-                        }
-                      >
-                        <Wand2 size={12} /> Replace with →
-                      </button>
-                    </div>
+              {/* Separate & Optional YouTube Shorts Flow */}
+              <div className={`platform-column ${enableYouTube ? "" : "skipped"}`}>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <label className="row" style={{ cursor: "pointer", fontWeight: 700 }}>
+                    <input
+                      type="checkbox"
+                      checked={enableYouTube}
+                      onChange={(e) => setEnableYouTube(e.target.checked)}
+                    />
+                    YouTube Shorts
+                  </label>
+                  {enableYouTube ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-tonal"
+                      onClick={handleStageYouTube}
+                    >
+                      Stage YouTube upload
+                    </button>
+                  ) : (
+                    <span className="muted">Optional · Skipped</span>
                   )}
                 </div>
+
+                {enableYouTube && (
+                  <>
+                    <div className="field-group">
+                      <div className="field-header">
+                        <label className="field-label" htmlFor="yt-title-input">
+                          YouTube title
+                        </label>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span className="muted num">{meta.title.length}/100</span>
+                          {meta.title && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              style={{ padding: "2px 6px" }}
+                              onClick={() => copyField("YouTube title", meta.title)}
+                              title="Copy title"
+                            >
+                              <Copy size={11} /> Copy
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        id="yt-title-input"
+                        className="input"
+                        placeholder="Concise, high-CTR Shorts title"
+                        value={meta.title}
+                        onChange={(e) => setMeta({ ...meta, title: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="field-group">
+                      <div className="field-header">
+                        <label className="field-label" htmlFor="yt-desc-input">
+                          YouTube description
+                        </label>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span className="muted num">{meta.description.length} chars</span>
+                          {meta.description && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              style={{ padding: "2px 6px" }}
+                              onClick={() => copyField("YouTube description", meta.description)}
+                              title="Copy description"
+                            >
+                              <Copy size={11} /> Copy
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <textarea
+                        id="yt-desc-input"
+                        className="textarea"
+                        rows={4}
+                        placeholder="Uses → instead of >/<"
+                        value={meta.description}
+                        onChange={(e) => setMeta({ ...meta, description: e.target.value })}
+                      />
+                      {hasAngledBrackets && (
+                        <div className="row">
+                          <span className="status-text warn">
+                            YouTube rejects &lt; and &gt; brackets in descriptions
+                          </span>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() =>
+                              setMeta({
+                                ...meta,
+                                description: meta.description.replace(/>/g, "→").replace(/</g, "←"),
+                              })
+                            }
+                          >
+                            <Wand2 size={12} /> Replace with →
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="row">
+                      <label className="row">
+                        <span className="field-label">Visibility</span>
+                        <select
+                          className="select select-compact"
+                          value={meta.visibility}
+                          onChange={(e) =>
+                            setMeta({
+                              ...meta,
+                              visibility: e.target.value as PublishMeta["visibility"],
+                            })
+                          }
+                        >
+                          <option value="Private">Private (default safe)</option>
+                          <option value="Unlisted">Unlisted</option>
+                          <option value="Public">Public</option>
+                        </select>
+                      </label>
+                      <label className="row">
+                        <span className="field-label">Audience</span>
+                        <select
+                          className="select select-compact"
+                          value={meta.audience}
+                          onChange={(e) =>
+                            setMeta({
+                              ...meta,
+                              audience: e.target.value as PublishMeta["audience"],
+                            })
+                          }
+                        >
+                          <option value="Not made for kids">Not made for kids</option>
+                          <option value="Made for kids">Made for kids</option>
+                        </select>
+                      </label>
+                    </div>
+                  </>
+                )}
               </div>
 
-              <div className="field-group" style={{ height: "100%" }}>
-                <div className="field-header">
-                  <label className="field-label" htmlFor="fb-caption-input">
-                    Facebook Reels caption &amp; hashtags
+              {/* Separate & Optional Facebook Reels Flow */}
+              <div className={`platform-column ${enableFacebook ? "" : "skipped"}`}>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <label className="row" style={{ cursor: "pointer", fontWeight: 700 }}>
+                    <input
+                      type="checkbox"
+                      checked={enableFacebook}
+                      onChange={(e) => setEnableFacebook(e.target.checked)}
+                    />
+                    Facebook Reels
                   </label>
-                  <div className="row" style={{ gap: 6 }}>
-                    <span className="muted num">{meta.fbCaption.length} chars</span>
-                    {meta.fbCaption && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        style={{ padding: "2px 6px" }}
-                        onClick={() => copyField("Facebook Reels caption", meta.fbCaption)}
-                        title="Copy caption"
-                      >
-                        <Copy size={11} /> Copy
-                      </button>
-                    )}
-                  </div>
+                  {enableFacebook ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-tonal"
+                      onClick={handleStageFacebook}
+                    >
+                      Stage Facebook Reels
+                    </button>
+                  ) : (
+                    <span className="muted">Optional · Skipped</span>
+                  )}
                 </div>
-                <textarea
-                  id="fb-caption-input"
-                  className="textarea"
-                  rows={7}
-                  style={{ flex: 1, minHeight: 158 }}
-                  placeholder="Engaging Reels hook + #hashtags"
-                  value={meta.fbCaption}
-                  onChange={(e) => setMeta({ ...meta, fbCaption: e.target.value })}
-                />
+
+                {enableFacebook && (
+                  <div className="field-group" style={{ flex: 1 }}>
+                    <div className="field-header">
+                      <label className="field-label" htmlFor="fb-caption-input">
+                        Facebook Reels caption &amp; hashtags
+                      </label>
+                      <div className="row" style={{ gap: 6 }}>
+                        <span className="muted num">{meta.fbCaption.length} chars</span>
+                        {meta.fbCaption && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            style={{ padding: "2px 6px" }}
+                            onClick={() => copyField("Facebook Reels caption", meta.fbCaption)}
+                            title="Copy caption"
+                          >
+                            <Copy size={11} /> Copy
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <textarea
+                      id="fb-caption-input"
+                      className="textarea"
+                      rows={8}
+                      style={{ flex: 1, minHeight: 168 }}
+                      placeholder="Engaging Reels hook + #hashtags"
+                      value={meta.fbCaption}
+                      onChange={(e) => setMeta({ ...meta, fbCaption: e.target.value })}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="section-footer">
-              <div className="row">
-                <label className="row">
-                  <span className="field-label">Visibility</span>
-                  <select
-                    className="select select-compact"
-                    value={meta.visibility}
-                    onChange={(e) =>
-                      setMeta({
-                        ...meta,
-                        visibility: e.target.value as PublishMeta["visibility"],
-                      })
-                    }
-                  >
-                    <option value="Private">Private (default safe)</option>
-                    <option value="Unlisted">Unlisted</option>
-                    <option value="Public">Public</option>
-                  </select>
-                </label>
-                <label className="row">
-                  <span className="field-label">Audience</span>
-                  <select
-                    className="select select-compact"
-                    value={meta.audience}
-                    onChange={(e) =>
-                      setMeta({
-                        ...meta,
-                        audience: e.target.value as PublishMeta["audience"],
-                      })
-                    }
-                  >
-                    <option value="Not made for kids">Not made for kids</option>
-                    <option value="Made for kids">Made for kids</option>
-                  </select>
-                </label>
-              </div>
+              <span className="muted">
+                {enableYouTube && enableFacebook
+                  ? "Active: YouTube Shorts, Facebook Reels"
+                  : enableYouTube
+                    ? "Active: YouTube Shorts only"
+                    : enableFacebook
+                      ? "Active: Facebook Reels only"
+                      : "No platform selected"}
+              </span>
               <div className="row">
                 <button className="btn btn-sm" onClick={() => onSavePublishMeta(meta)}>
                   <Save size={12} /> Save draft
                 </button>
-                <button className="btn btn-primary" onClick={handlePrepPublish}>
-                  Stage YouTube &amp; FB upload
-                </button>
+                {enableYouTube && enableFacebook ? (
+                  <button className="btn btn-primary" onClick={handleStageBoth}>
+                    Stage both
+                  </button>
+                ) : enableYouTube ? (
+                  <button className="btn btn-primary" onClick={handleStageYouTube}>
+                    Stage YouTube upload
+                  </button>
+                ) : enableFacebook ? (
+                  <button className="btn btn-primary" onClick={handleStageFacebook}>
+                    Stage Facebook Reels
+                  </button>
+                ) : null}
               </div>
             </div>
           </section>
         </>
       )}
+      <ContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
     </div>
   );
 };

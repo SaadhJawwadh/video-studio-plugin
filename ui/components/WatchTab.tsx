@@ -38,6 +38,7 @@ import {
   mapEditToRawClient,
   mediaUrl,
 } from "../utils";
+import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 
 interface WaveformResponse {
   durationSec: number;
@@ -143,7 +144,10 @@ export const WatchTab: React.FC<WatchTabProps> = ({
   const [inSec, setInSec] = useState<number | undefined>(undefined);
   const [outSec, setOutSec] = useState<number | undefined>(undefined);
   const [loopRange, setLoopRange] = useState(false);
-  const [timelineDragStart, setTimelineDragStart] = useState<number | null>(null);
+  const [timelineDragStartX, setTimelineDragStartX] = useState<number | null>(null);
+  const [timelineDragStartSec, setTimelineDragStartSec] = useState<number | null>(null);
+  const [timelineDragged, setTimelineDragged] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [scopeAllVideos, setScopeAllVideos] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
   const [overallNote, setOverallNote] = useState("");
@@ -343,6 +347,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
   };
 
   const handleDrawDown = (ev: React.MouseEvent<HTMLDivElement>) => {
+    if (ev.button !== 0) return;
     if (drawMode === "scrub") {
       togglePlay();
       return;
@@ -868,6 +873,41 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                 onMouseDown={handleDrawDown}
                 onMouseMove={handleDrawMove}
                 onMouseUp={handleDrawUp}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setCtxMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    header: `Frame · ${fmtTimecode(currentTime)}`,
+                    items: [
+                      { label: playing ? "Pause" : "Play", onClick: togglePlay },
+                      {
+                        label: "Add note at current frame",
+                        onClick: () => {
+                          pauseAll();
+                          setFloatingOpen(true);
+                        },
+                      },
+                      {
+                        label: "Set In point",
+                        onClick: () => setInSec(Number(currentTime.toFixed(2))),
+                      },
+                      {
+                        label: "Set Out point",
+                        onClick: () => setOutSec(Number(currentTime.toFixed(2))),
+                      },
+                      {
+                        label: "Save speaker ref here",
+                        separatorBefore: true,
+                        onClick: () => onCaptureFrame("speaker", currentTime, currentVideo),
+                      },
+                      {
+                        label: "Save diagram ref here",
+                        onClick: () => onCaptureFrame("broll", currentTime, currentVideo),
+                      },
+                    ],
+                  });
+                }}
               />
             )}
           </div>
@@ -1199,32 +1239,99 @@ export const WatchTab: React.FC<WatchTabProps> = ({
 
           <div
             style={{ position: "relative", cursor: "pointer", minWidth: 0 }}
-            title="Click to seek · Shift+drag to select check duration"
+            title="Left-click to seek · Left-drag to select range · Right-click for menu"
             onMouseDown={(e) => {
-              if (!e.shiftKey) return;
+              if (e.button !== 0) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
               const t = Number((frac * totalDur).toFixed(2));
-              setTimelineDragStart(t);
-              setInSec(t);
-              setOutSec(t);
+              setTimelineDragStartX(e.clientX);
+              setTimelineDragStartSec(t);
+              setTimelineDragged(false);
             }}
             onMouseMove={(e) => {
-              if (timelineDragStart === null) return;
+              if (timelineDragStartSec === null || timelineDragStartX === null) return;
+              if (!timelineDragged && Math.abs(e.clientX - timelineDragStartX) < 6) return;
+              setTimelineDragged(true);
               const rect = e.currentTarget.getBoundingClientRect();
               const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
               const t = Number((frac * totalDur).toFixed(2));
-              setInSec(Math.min(timelineDragStart, t));
-              setOutSec(Math.max(timelineDragStart, t));
+              setInSec(Math.min(timelineDragStartSec, t));
+              setOutSec(Math.max(timelineDragStartSec, t));
             }}
-            onMouseUp={() => {
-              if (timelineDragStart !== null) setTimelineDragStart(null);
+            onMouseUp={(e) => {
+              if (e.button !== 0) return;
+              if (!timelineDragged && timelineDragStartSec !== null) {
+                seekTo(timelineDragStartSec);
+              }
+              setTimelineDragStartX(null);
+              setTimelineDragStartSec(null);
+              setTimelineDragged(false);
             }}
-            onClick={(e) => {
-              if (e.shiftKey || timelineDragStart !== null) return;
+            onContextMenu={(e) => {
+              e.preventDefault();
               const rect = e.currentTarget.getBoundingClientRect();
               const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              seekTo(frac * totalDur);
+              const t = Number((frac * totalDur).toFixed(2));
+              const items = [
+                {
+                  label: "Set In point here",
+                  onClick: () => setInSec(t),
+                },
+                {
+                  label: "Set Out point here",
+                  onClick: () => setOutSec(t),
+                },
+                {
+                  label: `Add note at ${fmtShortTime(t)}`,
+                  onClick: () => {
+                    seekTo(t);
+                    pauseAll();
+                    setFloatingOpen(true);
+                  },
+                },
+                {
+                  label: "Check +5s from here",
+                  onClick: () => {
+                    setInSec(t);
+                    setOutSec(Number(Math.min(totalDur, t + 5).toFixed(2)));
+                  },
+                },
+                {
+                  label: "Check +10s from here",
+                  onClick: () => {
+                    setInSec(t);
+                    setOutSec(Number(Math.min(totalDur, t + 10).toFixed(2)));
+                  },
+                },
+              ];
+              if (onInspectRangeInQc && currentVideo) {
+                items.push({
+                  label: "Run QC from here (+10s)",
+                  onClick: () =>
+                    onInspectRangeInQc(
+                      currentVideo,
+                      t,
+                      Number(Math.min(totalDur, t + 10).toFixed(2)),
+                    ),
+                });
+              }
+              if (inSec !== undefined || outSec !== undefined) {
+                items.push({
+                  label: "Clear check range",
+                  onClick: () => {
+                    setInSec(undefined);
+                    setOutSec(undefined);
+                    setLoopRange(false);
+                  },
+                });
+              }
+              setCtxMenu({
+                x: e.clientX,
+                y: e.clientY,
+                header: `Timeline · ${fmtTimecode(t)}`,
+                items,
+              });
             }}
           >
             {hasValidRange && inSec !== undefined && outSec !== undefined && (
@@ -1543,6 +1650,48 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                   key={a.id}
                   className="hairline-row asset-row"
                   style={{ opacity: a.resolved ? 0.52 : 1 }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setCtxMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      header: isOverall ? "Overall note" : `Note · ${fmtTimecode(a.timeSec)}`,
+                      items: [
+                        ...(!isOverall
+                          ? [
+                              {
+                                label: "Jump to timestamp",
+                                onClick: () => {
+                                  if (a.videoPath !== currentVideo) onSelectVideo(a.videoPath);
+                                  seekTo(a.timeSec);
+                                },
+                              },
+                            ]
+                          : []),
+                        {
+                          label: a.resolved ? "Reopen" : "Mark resolved",
+                          onClick: () => onToggleResolved(a.id),
+                        },
+                        {
+                          label: "Copy note text",
+                          onClick: async () => {
+                            try {
+                              await navigator.clipboard.writeText(a.note);
+                              onNotice("Copied note text.");
+                            } catch {
+                              // ignore
+                            }
+                          },
+                        },
+                        {
+                          label: "Delete note",
+                          danger: true,
+                          separatorBefore: true,
+                          onClick: () => onDeleteAnnotation(a.id),
+                        },
+                      ],
+                    });
+                  }}
                 >
                   <div
                     className="asset-info"
@@ -1603,6 +1752,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
           </div>
         )}
       </section>
+      <ContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
     </div>
   );
 };
