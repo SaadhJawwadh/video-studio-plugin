@@ -46,6 +46,7 @@ interface LayerStudioProps {
   skills: SkillEntry[];
   executionMode: ExecutionMode;
   modelProfile: ModelProfile;
+  runInSideChat?: boolean;
   onCreateEditableSvg: (sourceRel?: string) => Promise<string | null>;
   onUpdateLayerMeta: (patch: { layeredSvgPath?: string; lastInteractionId?: string; maskPngPath?: string }) => Promise<void>;
   onRefreshBootstrap: () => Promise<void>;
@@ -146,6 +147,7 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
   skills,
   executionMode,
   modelProfile,
+  runInSideChat = true,
   onCreateEditableSvg,
   onUpdateLayerMeta,
   onRefreshBootstrap,
@@ -412,7 +414,7 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
         `Call register_layered_asset(projectId="${project.id}", assetPath=..., interactionId=...) once finished so it loads live in Video Studio.`,
       ].join("\n"),
     );
-    await dispatchToAgent(app, brief, { onNotice });
+    await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
   };
 
   return (

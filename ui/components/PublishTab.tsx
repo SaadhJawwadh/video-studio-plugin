@@ -67,6 +67,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const [coverMask, setCoverMask] = useState<"none" | "ig34" | "ig45">("ig34");
   const [capturing, setCapturing] = useState(false);
   const [useHydraGen, setUseHydraGen] = useState(true);
+  const [runInSideChat, setRunInSideChat] = useState(true);
 
   useEffect(() => {
     setMeta(project.publishMeta);
@@ -86,8 +87,8 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const handleHydraGenSuggest = async (scope: "hooks" | "all") => {
     const effectiveProfile: ModelProfile = useHydraGen ? "fast" : modelProfile;
     const workerNote = useHydraGen
-      ? `Run this via the HydraGen fast worker tier (video-publishing-packager subagent with Model: "flash").`
-      : `Use the configured model routing.`;
+      ? `Delegate this to the video-publishing-packager subagent on the HydraGen fast worker tier (Model: "flash").`
+      : `Delegate this to the video-publishing-packager subagent using the configured model routing.`;
     const instruction =
       scope === "hooks"
         ? [
@@ -110,7 +111,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       effectiveProfile,
       instruction,
     );
-    await dispatchToAgent(app, brief, { onNotice });
+    await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
   };
 
   const applyCopyOption = async (opt: PublishCopyOption) => {
@@ -137,10 +138,10 @@ export const PublishTab: React.FC<PublishTabProps> = ({
         `Hook Headline (3-5 words): "${meta.hookHeadline || project.title}"`,
         `Speaker Reference: ${project.publishMeta.speakerRefPath || "(extract calm eye-contact frame from master)"}`,
         `Diagram Reference: ${project.publishMeta.brollRefPath || "(extract signature diagram frame from master)"}`,
-        `Also produce a layered SVG (-m gemini-nano-banana-3 --task svg_layering) if supported at export/thumbnails/${project.id}_layered.svg and call register_layered_asset so the user can tweak text/layers directly in Video Studio.`,
+        `Delegate raster generation to the image-generator subagent (or Nano Banana 3 --task svg_layering) at export/thumbnails/${project.id}_layered.svg and call register_layered_asset so the result loads live in Video Studio.`,
       ].join("\n"),
     );
-    await dispatchToAgent(app, brief, { onNotice });
+    await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
   };
 
   const handlePrepPublish = async () => {
@@ -180,6 +181,19 @@ export const PublishTab: React.FC<PublishTabProps> = ({
             <Layers size={12} /> Layer &amp; SVG studio ({project.svgAssets.length})
           </button>
         </div>
+
+        <label
+          className="row muted"
+          style={{ cursor: "pointer" }}
+          title="Run thumbnail, layer SVG, and caption/copy generation in an isolated background side chat so your main editing chat stays clean"
+        >
+          <input
+            type="checkbox"
+            checked={runInSideChat}
+            onChange={(e) => setRunInSideChat(e.target.checked)}
+          />
+          Run in side chat
+        </label>
       </div>
 
       {subMode === "layers" ? (
@@ -192,6 +206,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
           skills={skills}
           executionMode={executionMode}
           modelProfile={modelProfile}
+          runInSideChat={runInSideChat}
           onCreateEditableSvg={onCreateEditableSvg}
           onUpdateLayerMeta={onUpdateLayerMeta}
           onRefreshBootstrap={onRefreshBootstrap}

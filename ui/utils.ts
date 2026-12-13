@@ -187,8 +187,10 @@ export async function dispatchToAgent(
         const cid = meta?.["com.google.antigravity/message"]?.conversationId;
         options?.onNotice?.(
           cid
-            ? `Started background sprint (${cid.slice(0, 8)}…).`
-            : "Dispatched brief to active Antigravity conversation.",
+            ? `Started side chat (${cid.slice(0, 8)}…) — results will sync live into Video Studio.`
+            : options?.newConversation
+              ? "Dispatched to side chat — results will sync live into Video Studio."
+              : "Dispatched brief to active Antigravity conversation.",
         );
         return { sent: true, backgroundId: cid };
       }
