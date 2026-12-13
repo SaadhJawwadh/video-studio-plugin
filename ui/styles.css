@@ -1035,6 +1035,61 @@ body,
   white-space: nowrap;
 }
 
+/* --- HydraGen Publish Option Chips & Cards --- */
+.option-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.option-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--vs-border);
+  background: var(--vs-bg);
+  color: var(--vs-text-2);
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.option-chip:hover {
+  color: var(--vs-text);
+  border-color: var(--vs-accent-ring);
+}
+
+.option-chip.active {
+  background: var(--vs-accent-soft);
+  color: var(--vs-accent-text);
+  border-color: var(--vs-accent-fill);
+}
+
+.copy-options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.copy-option-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--vs-border);
+  background: var(--vs-bg);
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.copy-option-card.active {
+  border-color: var(--vs-accent-fill);
+  background: var(--vs-accent-soft);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

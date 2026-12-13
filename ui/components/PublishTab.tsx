@@ -1,19 +1,22 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Camera,
+  Check,
   FolderOpen,
   Image as ImageIcon,
   Layers,
   Save,
   Sparkles,
   Wand2,
+  Zap,
 } from "lucide-react";
 import type { App } from "@modelcontextprotocol/ext-apps/react";
 import type {
   ExecutionMode,
   ModelProfile,
   ProjectRecord,
+  PublishCopyOption,
   PublishMeta,
   SkillEntry,
 } from "../types";
@@ -63,6 +66,11 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const [meta, setMeta] = useState<PublishMeta>(project.publishMeta);
   const [coverMask, setCoverMask] = useState<"none" | "ig34" | "ig45">("ig34");
   const [capturing, setCapturing] = useState(false);
+  const [useHydraGen, setUseHydraGen] = useState(true);
+
+  useEffect(() => {
+    setMeta(project.publishMeta);
+  }, [project.id, project.publishMeta]);
 
   const targetVideo =
     activeVideoPath || project.masterVideos[0] || project.colorSyncFiles[0] || "";
@@ -74,6 +82,48 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const speakerRefUrl = mediaUrl(mediaBaseUrl, mediaToken, project.publishMeta.speakerRefPath);
   const brollRefUrl = mediaUrl(mediaBaseUrl, mediaToken, project.publishMeta.brollRefPath);
   const thumbUrl = mediaUrl(mediaBaseUrl, mediaToken, thumbPath);
+
+  const handleHydraGenSuggest = async (scope: "hooks" | "all") => {
+    const effectiveProfile: ModelProfile = useHydraGen ? "fast" : modelProfile;
+    const workerNote = useHydraGen
+      ? `Run this via the HydraGen fast worker tier (video-publishing-packager subagent with Model: "flash").`
+      : `Use the configured model routing.`;
+    const instruction =
+      scope === "hooks"
+        ? [
+            `Task: Generate 4-5 punchy 3-5 word thumbnail hook headlines for "${project.id}" (target video: ${masterPath || project.title}).`,
+            workerNote,
+            `Call set_publish_draft(projectId="${project.id}", autoFill=true, thumbnailHookOptions=[...], hookHeadline="<best option>") so the clickable hook chips and active thumbnail hook update live in Video Studio.`,
+          ].join("\n")
+        : [
+            `Task: Generate 3 distinct high-CTR publishing options (e.g. "Curiosity hook", "Direct takeaway", "Contrarian / Punchy") for "${project.id}" (target video: ${masterPath || project.title}).`,
+            workerNote,
+            `Each option must include hookHeadline (3-5 words), title, YouTube description (using → instead of >/<), optional chapters, and fbCaption + hashtags.`,
+            `Call set_publish_draft(projectId="${project.id}", autoFill=true, thumbnailHookOptions=[...], copyOptions=[...]) so the option cards and active fields auto-fill live in Video Studio.`,
+          ].join("\n");
+
+    const brief = buildAgentBrief(
+      workspaceRoot,
+      project,
+      skills,
+      executionMode,
+      effectiveProfile,
+      instruction,
+    );
+    await dispatchToAgent(app, brief, { onNotice });
+  };
+
+  const applyCopyOption = async (opt: PublishCopyOption) => {
+    const patch: Partial<PublishMeta> = {
+      hookHeadline: opt.hookHeadline,
+      title: opt.title,
+      description: opt.description,
+      ...(opt.chapters !== undefined ? { chapters: opt.chapters } : {}),
+      fbCaption: opt.fbCaption,
+    };
+    setMeta((prev) => ({ ...prev, ...patch }));
+    await onSavePublishMeta(patch);
+  };
 
   const handleGenerateThumb = async () => {
     const brief = buildAgentBrief(
@@ -225,15 +275,40 @@ export const PublishTab: React.FC<PublishTabProps> = ({
               <div className="row">
                 <input
                   className="input"
-                  style={{ flex: 1 }}
+                  style={{ flex: "1 1 180px", minWidth: 0 }}
                   placeholder="3-5 word thumbnail hook (e.g. Data Science in 8 Steps)"
                   value={meta.hookHeadline}
                   onChange={(e) => setMeta({ ...meta, hookHeadline: e.target.value })}
                 />
+                <button
+                  className="btn btn-sm"
+                  onClick={() => handleHydraGenSuggest("hooks")}
+                  title="Generate 4-5 clickable thumbnail hook options using HydraGen (Flash)"
+                >
+                  <Zap size={12} /> HydraGen hooks
+                </button>
                 <button className="btn btn-primary" onClick={handleGenerateThumb}>
                   <Sparkles size={13} /> Generate thumbnail
                 </button>
               </div>
+
+              {meta.thumbnailHookOptions && meta.thumbnailHookOptions.length > 0 && (
+                <div className="option-chip-row" aria-label="Thumbnail hook options">
+                  {meta.thumbnailHookOptions.map((hook) => (
+                    <button
+                      key={hook}
+                      type="button"
+                      className={`option-chip ${meta.hookHeadline === hook ? "active" : ""}`}
+                      onClick={async () => {
+                        setMeta((prev) => ({ ...prev, hookHeadline: hook }));
+                        await onSavePublishMeta({ hookHeadline: hook });
+                      }}
+                    >
+                      {hook}
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
             {/* Step 2: 9:16 Thumbnail & Cover Safe-Zone */}
@@ -347,13 +422,81 @@ export const PublishTab: React.FC<PublishTabProps> = ({
           <section className="surface-block stack-md">
             <div className="section-header" style={{ marginBottom: 0 }}>
               <h2 className="section-heading">YouTube Shorts &amp; Facebook Reels copy</h2>
-              {masterProbe?.exceedsStudio50MiB && (
-                <span className="status-text warn num">
-                  <AlertTriangle size={13} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
-                  Master is {masterProbe.sizeLabel} (exceeds 50 MiB browser upload limit)
-                </span>
-              )}
+              <div className="row">
+                {masterProbe?.exceedsStudio50MiB && (
+                  <span className="status-text warn num">
+                    <AlertTriangle size={13} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
+                    Master is {masterProbe.sizeLabel} (exceeds 50 MiB limit)
+                  </span>
+                )}
+                <label
+                  className="row muted"
+                  style={{ cursor: "pointer" }}
+                  title="Use HydraGen (Flash) worker for fast title, description, hook, and caption options"
+                >
+                  <input
+                    type="checkbox"
+                    checked={useHydraGen}
+                    onChange={(e) => setUseHydraGen(e.target.checked)}
+                  />
+                  HydraGen (fast)
+                </label>
+                <button
+                  className="btn btn-sm btn-primary"
+                  onClick={() => handleHydraGenSuggest("all")}
+                >
+                  <Zap size={12} /> {useHydraGen ? "HydraGen: Suggest & fill" : "Suggest & fill"}
+                </button>
+              </div>
             </div>
+
+            {meta.copyOptions && meta.copyOptions.length > 0 && (
+              <div className="stack-sm">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <span className="muted" style={{ fontWeight: 600 }}>
+                    Generated options ({meta.copyOptions.length}) — click to auto-fill
+                  </span>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={async () => {
+                      setMeta((prev) => ({ ...prev, copyOptions: [] }));
+                      await onSavePublishMeta({ copyOptions: [] });
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="copy-options-grid">
+                  {meta.copyOptions.map((opt) => {
+                    const isApplied = meta.title === opt.title && meta.hookHeadline === opt.hookHeadline;
+                    return (
+                      <div
+                        key={opt.id}
+                        className={`copy-option-card ${isApplied ? "active" : ""}`}
+                      >
+                        <div className="row" style={{ justifyContent: "space-between" }}>
+                          <span className="scope-badge">{opt.angle}</span>
+                          <button
+                            className={`btn btn-sm ${isApplied ? "btn-primary" : ""}`}
+                            onClick={() => applyCopyOption(opt)}
+                          >
+                            {isApplied ? (
+                              <>
+                                <Check size={12} /> Applied
+                              </>
+                            ) : (
+                              "Use & fill"
+                            )}
+                          </button>
+                        </div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>{opt.title}</div>
+                        <div className="muted">Hook: {opt.hookHeadline}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="grid-2">
               <div className="stack-sm">

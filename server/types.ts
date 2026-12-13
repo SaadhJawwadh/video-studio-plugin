@@ -160,6 +160,16 @@ export interface LayerVersionEntry {
   createdAt: string;
 }
 
+export interface PublishCopyOption {
+  id: string;
+  angle: string;
+  hookHeadline: string;
+  title: string;
+  description: string;
+  chapters?: string;
+  fbCaption: string;
+}
+
 export interface PublishMeta {
   title: string;
   description: string;
@@ -175,6 +185,8 @@ export interface PublishMeta {
   lastInteractionId?: string;
   maskPngPath?: string;
   layerHistory?: LayerVersionEntry[];
+  thumbnailHookOptions?: string[];
+  copyOptions?: PublishCopyOption[];
 }
 
 export interface SkillEntry {

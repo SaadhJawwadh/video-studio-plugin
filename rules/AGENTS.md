@@ -7,6 +7,7 @@ When working on any video editing, storyboard, QC, thumbnail, or publishing task
    - Push milestone updates with `update_pipeline_stage` (`audit`, `colorsync`, `storyboard`, `base_cut`, `render`, `mix`, `encode`, `qc`).
    - Whenever an HTML storyboard (`export/*_storyboard.html`) is created or updated, call `load_storyboard` immediately so it auto-reloads inside the Storyboard Gate tab.
    - After rendering or auditing a video, call `load_qc_report` with full cadence/freeze/bitrate/LUFS metrics and any flagged anomaly timestamps.
+   - When generating thumbnail hook headlines or YouTube Shorts / Facebook Reels copy options (especially when triggered via **HydraGen: Suggest & fill** or **HydraGen hooks**), run `video-publishing-packager` on the HydraGen fast worker tier (`Model: "flash"`) when requested and call `set_publish_draft` so all options and auto-filled fields appear live in the Publish tab.
 
 2. **Resolve Annotations, Storyboard Comments & Inline Diffs Precisely:**
    - Whenever the user references Video Studio marks, overall video notes, storyboard feedback, or context pills, call `get_pending_annotations` first to retrieve overall video notes (`overallNotes`), exact Edit + Raw timestamps, `1080x1920` spatial `(x, y, w, h)` pin/box/arrow coordinates (`preciseAnnotations`), inline caption edits, storyboard beat diffs, and open storyboard comments.

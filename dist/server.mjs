@@ -177,7 +177,9 @@ var StateStore = class {
           layeredSvgPath: pm?.layeredSvgPath,
           lastInteractionId: pm?.lastInteractionId,
           maskPngPath: pm?.maskPngPath,
-          layerHistory: pm?.layerHistory ?? []
+          layerHistory: pm?.layerHistory ?? [],
+          thumbnailHookOptions: pm?.thumbnailHookOptions ?? [],
+          copyOptions: pm?.copyOptions ?? []
         };
       }
       const themeSurface = raw.themeSurface || "auto";
@@ -2406,6 +2408,85 @@ async function main() {
       return makeTextResult(`Registered layered asset ${cleanRel} for ${args.projectId}.`);
     }
   );
+  function sanitizeYouTubeText(s) {
+    return s.replace(/>/g, "\u2192").replace(/</g, "\u2190");
+  }
+  server.registerTool(
+    "set_publish_draft",
+    {
+      title: "Populate Publish Copy & Thumbnail Options",
+      description: "Populate Video Studio's Publish tab with HydraGen-generated thumbnail hook options and YouTube Shorts / Facebook Reels copy options, and optionally auto-fill the active draft fields (auto-sanitizing >/< to \u2192/\u2190).",
+      inputSchema: {
+        projectId: z.string(),
+        autoFill: z.boolean().optional(),
+        hookHeadline: z.string().optional(),
+        title: z.string().optional(),
+        description: z.string().optional(),
+        chapters: z.string().optional(),
+        fbCaption: z.string().optional(),
+        thumbnailHookOptions: z.array(z.string()).optional(),
+        copyOptions: z.array(
+          z.object({
+            id: z.string().optional(),
+            angle: z.string(),
+            hookHeadline: z.string(),
+            title: z.string(),
+            description: z.string(),
+            chapters: z.string().optional(),
+            fbCaption: z.string()
+          })
+        ).optional(),
+        openInStudio: z.boolean().optional()
+      }
+    },
+    async (args) => {
+      let resultMeta = {};
+      store.update((draft) => {
+        discoverAndSyncProjects(draft);
+        const proj = draft.projects[args.projectId] ?? (draft.projects[args.projectId] = createEmptyProject(args.projectId, args.projectId, 1));
+        const normalizedCopyOptions = args.copyOptions ? args.copyOptions.map((opt, idx) => ({
+          id: opt.id?.trim() || `opt-${idx + 1}`,
+          angle: opt.angle.trim(),
+          hookHeadline: opt.hookHeadline.trim(),
+          title: opt.title.trim(),
+          description: sanitizeYouTubeText(opt.description),
+          ...opt.chapters !== void 0 ? { chapters: opt.chapters } : {},
+          fbCaption: opt.fbCaption
+        })) : void 0;
+        const hookPool = args.thumbnailHookOptions ? args.thumbnailHookOptions : normalizedCopyOptions ? normalizedCopyOptions.map((o) => o.hookHeadline) : void 0;
+        const normalizedHooks = hookPool ? Array.from(new Set(hookPool.map((h) => h.trim()).filter(Boolean))) : void 0;
+        if (normalizedCopyOptions) {
+          proj.publishMeta.copyOptions = normalizedCopyOptions;
+        }
+        if (normalizedHooks) {
+          proj.publishMeta.thumbnailHookOptions = normalizedHooks;
+        }
+        const shouldAutoFill = args.autoFill !== false;
+        const firstOpt = normalizedCopyOptions?.[0];
+        if (shouldAutoFill) {
+          const nextHook = args.hookHeadline ?? firstOpt?.hookHeadline ?? normalizedHooks?.[0];
+          const nextTitle = args.title ?? firstOpt?.title;
+          const nextDesc = args.description ?? firstOpt?.description;
+          const nextChapters = args.chapters ?? firstOpt?.chapters;
+          const nextFb = args.fbCaption ?? firstOpt?.fbCaption;
+          if (nextHook !== void 0) proj.publishMeta.hookHeadline = nextHook.trim();
+          if (nextTitle !== void 0) proj.publishMeta.title = nextTitle.trim();
+          if (nextDesc !== void 0) proj.publishMeta.description = sanitizeYouTubeText(nextDesc);
+          if (nextChapters !== void 0) proj.publishMeta.chapters = nextChapters;
+          if (nextFb !== void 0) proj.publishMeta.fbCaption = nextFb;
+        }
+        if (args.openInStudio === true) {
+          draft.activeProjectId = args.projectId;
+          draft.activeTab = "publish";
+        }
+        resultMeta = { ...proj.publishMeta };
+      });
+      return makeTextResult(
+        `Updated Publish options & draft for ${args.projectId}.`,
+        { projectId: args.projectId, publishMeta: resultMeta }
+      );
+    }
+  );
   server.registerTool(
     "mark_annotations_resolved",
     {
@@ -2573,7 +2654,19 @@ async function main() {
           audience: z.enum(["Not made for kids", "Made for kids"]).optional(),
           fbCaption: z.string().optional(),
           hookHeadline: z.string().optional(),
-          selectedThumbnailPath: z.string().optional()
+          selectedThumbnailPath: z.string().optional(),
+          thumbnailHookOptions: z.array(z.string()).optional(),
+          copyOptions: z.array(
+            z.object({
+              id: z.string(),
+              angle: z.string(),
+              hookHeadline: z.string(),
+              title: z.string(),
+              description: z.string(),
+              chapters: z.string().optional(),
+              fbCaption: z.string()
+            })
+          ).optional()
         }).optional()
       },
       _meta: appMeta

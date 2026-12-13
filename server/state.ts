@@ -169,6 +169,8 @@ export class StateStore {
           lastInteractionId: pm?.lastInteractionId,
           maskPngPath: pm?.maskPngPath,
           layerHistory: pm?.layerHistory ?? [],
+          thumbnailHookOptions: pm?.thumbnailHookOptions ?? [],
+          copyOptions: pm?.copyOptions ?? [],
         };
       }
       const themeSurface = (raw.themeSurface as ThemeSurface) || "auto";
