@@ -61,8 +61,8 @@ export const ANNOTATION_TAGS: Array<{ id: string; label: string; color: string }
 ];
 
 export const THEME_ACCENTS: Array<{ id: ThemeAccent; label: string; swatch: string }> = [
+  { id: "antigravity", label: "Platform (Auto)", swatch: "var(--vs-accent-fill)" },
   { id: "orange", label: "Studio Orange", swatch: "#EA580C" },
-  { id: "antigravity", label: "Antigravity", swatch: "linear-gradient(135deg, #3B82F6, #8B5CF6)" },
   { id: "amber", label: "Cinema Amber", swatch: "#D97706" },
   { id: "cobalt", label: "Cobalt CAD", swatch: "#2563EB" },
   { id: "emerald", label: "Editorial Emerald", swatch: "#0D7C66" },
@@ -71,7 +71,7 @@ export const THEME_ACCENTS: Array<{ id: ThemeAccent; label: string; swatch: stri
 ];
 
 export const THEME_SURFACES: Array<{ id: ThemeSurface; label: string }> = [
-  { id: "auto", label: "Antigravity" },
+  { id: "auto", label: "Platform (Auto)" },
   { id: "dark", label: "Dark" },
   { id: "light", label: "Light" },
 ];

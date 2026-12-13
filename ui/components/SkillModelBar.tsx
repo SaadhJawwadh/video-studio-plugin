@@ -149,11 +149,15 @@ export const SkillModelBar: React.FC<SkillModelBarProps> = ({
             onChange={(e) => onSelectProject(e.target.value)}
             aria-label="Active project"
           >
-            {projectsList.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
+            {projectsList.length === 0 ? (
+              <option value="">No project yet</option>
+            ) : (
+              projectsList.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))
+            )}
           </select>
 
           <button
@@ -175,7 +179,12 @@ export const SkillModelBar: React.FC<SkillModelBarProps> = ({
             >
               <span
                 className="swatch-dot"
-                style={{ background: currentAccent.swatch }}
+                style={{
+                  background:
+                    state.themeAccent === "antigravity"
+                      ? "var(--vs-accent-fill)"
+                      : currentAccent.swatch,
+                }}
               />
               <Palette size={13} />
               Theme
@@ -183,6 +192,15 @@ export const SkillModelBar: React.FC<SkillModelBarProps> = ({
 
             {themeOpen && (
               <div className="popover-menu stack-md">
+                {(state.themeSurface !== "auto" || state.themeAccent !== "antigravity") && (
+                  <button
+                    className="btn btn-sm"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    onClick={() => onSetTheme("auto", "antigravity")}
+                  >
+                    Reset to platform theme
+                  </button>
+                )}
                 <div>
                   <div className="muted" style={{ fontWeight: 600, marginBottom: 6 }}>
                     Surface

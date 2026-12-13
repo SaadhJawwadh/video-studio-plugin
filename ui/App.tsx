@@ -54,6 +54,11 @@ export default function App() {
   const [sseConnected, setSseConnected] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [watchTimeSec, setWatchTimeSec] = useState(0);
+  const [qcInitialRange, setQcInitialRange] = useState<{
+    videoPath: string;
+    startSec: number;
+    endSec: number;
+  } | null>(null);
   const [emptyProjName, setEmptyProjName] = useState("");
   const [emptyProjMode, setEmptyProjMode] = useState<VideoModeId>(1);
   const noticeTimerRef = useRef<number | null>(null);
@@ -105,7 +110,18 @@ export default function App() {
 
   appRef.current = app;
   useHostStyles(app, app?.getHostContext());
-  const hostTheme = useDocumentTheme();
+  const rawDocTheme = useDocumentTheme();
+  const hasExplicitDocTheme =
+    typeof document !== "undefined" &&
+    (document.documentElement.hasAttribute("data-theme") ||
+      document.documentElement.classList.contains("dark"));
+  const prefersDark =
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+  const hostTheme: "dark" | "light" = hasExplicitDocTheme
+    ? rawDocTheme
+    : prefersDark
+      ? "dark"
+      : "light";
 
   useEffect(() => {
     if (isConnected && app) {
@@ -160,7 +176,7 @@ export default function App() {
 
   if (error) {
     return (
-      <div className="studio-shell" data-surface="auto" data-host-theme={hostTheme} data-resolved-theme={hostTheme} data-accent="orange">
+      <div className="studio-shell" data-surface="auto" data-host-theme={hostTheme} data-resolved-theme={hostTheme} data-accent="antigravity">
         <div className="studio-main">
           <div className="surface-block">Connection error: {error.message}</div>
         </div>
@@ -170,7 +186,7 @@ export default function App() {
 
   if (!isConnected || !studioState) {
     return (
-      <div className="studio-shell" data-surface="auto" data-host-theme={hostTheme} data-resolved-theme={hostTheme} data-accent="orange">
+      <div className="studio-shell" data-surface="auto" data-host-theme={hostTheme} data-resolved-theme={hostTheme} data-accent="antigravity">
         <div className="studio-main">
           <div className="surface-block body-muted">Connecting to Video Studio…</div>
         </div>
@@ -513,9 +529,10 @@ export default function App() {
                 annotationId,
               });
             }}
-            onSaveCaptionEdit={async (cap: TimelineCaption, newText: string, newHl: string) => {
+            onSaveCaptionEdit={async (cap: TimelineCaption, newText: string, newHl: string, videoPath?: string) => {
               await callToolAndSync("app_save_caption_edit", {
                 projectId: project.id,
+                ...(videoPath ? { videoPath } : {}),
                 index: cap.index,
                 editStart: cap.s,
                 editEnd: cap.e,
@@ -523,6 +540,15 @@ export default function App() {
                 newText,
                 originalHl: cap.hl,
                 newHl,
+              });
+            }}
+            onGoToIngest={() => setTab("ingest")}
+            onInspectRangeInQc={(videoPath, startSec, endSec) => {
+              setQcInitialRange({ videoPath, startSec, endSec });
+              callToolAndSync("app_select_project", {
+                projectId: project.id,
+                tab: "qc",
+                videoPath,
               });
             }}
             onCaptureFrame={async (role, timeSec, videoPath) => {
@@ -622,15 +648,28 @@ export default function App() {
             mediaToken={mediaToken}
             project={project}
             activeVideoPath={studioState.activeVideoPath}
+            initialRange={qcInitialRange}
             skills={skills}
             executionMode={studioState.executionMode}
             modelProfile={studioState.modelProfile}
-            onRunQuickQc={async (videoPath) => {
-              await callToolAndSync("app_run_quick_qc", {
+            onSelectVideo={(videoPath) => {
+              callToolAndSync("app_select_project", {
                 projectId: project.id,
                 videoPath,
               });
-              showNotice(`Completed automated QC on ${videoPath}.`);
+            }}
+            onRunQuickQc={async (videoPath, range) => {
+              await callToolAndSync("app_run_quick_qc", {
+                projectId: project.id,
+                videoPath,
+                ...(range?.startSec !== undefined ? { startSec: range.startSec } : {}),
+                ...(range?.endSec !== undefined ? { endSec: range.endSec } : {}),
+              });
+              showNotice(
+                range?.startSec !== undefined && range?.endSec !== undefined
+                  ? `Completed QC (${range.startSec.toFixed(1)}s–${range.endSec.toFixed(1)}s) on ${videoPath}.`
+                  : `Completed automated QC on ${videoPath}.`,
+              );
             }}
             onJumpToTimestamp={(videoPath, sec) => {
               callToolAndSync("app_select_project", {

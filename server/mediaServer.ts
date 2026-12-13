@@ -415,7 +415,7 @@ export async function startMediaServer(
     if (!isAuthorized(req, url)) return sendJson(res, 401, { error: "unauthorized" });
     const relPath = url.searchParams.get("path") || "";
     const start = Math.max(0, Number(url.searchParams.get("start") || 0));
-    const dur = Math.min(30, Math.max(1, Number(url.searchParams.get("dur") || 12)));
+    const dur = Math.min(60, Math.max(1, Number(url.searchParams.get("dur") || 12)));
     const workspaceRoot = store.getState().activeWorkspace;
     const absPath = resolveSafePath(workspaceRoot, relPath);
     if (!absPath || !fs.existsSync(absPath)) {
@@ -451,15 +451,25 @@ export async function startMediaServer(
   const handleLoudness = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL) => {
     if (!isAuthorized(req, url)) return sendJson(res, 401, { error: "unauthorized" });
     const relPath = url.searchParams.get("path") || "";
+    const startParam = url.searchParams.get("start");
+    const durParam = url.searchParams.get("dur");
+    const hasStart = startParam !== null && startParam !== "" && Number.isFinite(Number(startParam));
+    const hasDur = durParam !== null && durParam !== "" && Number.isFinite(Number(durParam));
+    const startSec = hasStart ? Math.max(0, Number(startParam)) : undefined;
+    const durSec = hasDur ? Math.min(600, Math.max(1, Number(durParam))) : undefined;
     const workspaceRoot = store.getState().activeWorkspace;
     const absPath = resolveSafePath(workspaceRoot, relPath);
     if (!absPath || !fs.existsSync(absPath)) {
       return sendJson(res, 404, { error: "Media file not found" });
     }
     const stat = fs.statSync(absPath);
+    const rangeKey =
+      startSec !== undefined || durSec !== undefined
+        ? `:${(startSec ?? 0).toFixed(2)}:${durSec?.toFixed(2) ?? "end"}`
+        : "";
     const key = crypto
       .createHash("sha256")
-      .update(`lufs:${absPath}:${stat.mtimeMs}:${stat.size}`)
+      .update(`lufs:${absPath}:${stat.mtimeMs}:${stat.size}${rangeKey}`)
       .digest("hex")
       .slice(0, 20);
     const cacheFile = path.join(cacheDir, `lufs_${key}.json`);
@@ -469,11 +479,14 @@ export async function startMediaServer(
       return;
     }
     try {
-      const { stderr } = await execFileAsync(
-        "ffmpeg",
-        ["-hide_banner", "-nostats", "-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-        { timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-      );
+      const ffmpegArgs = ["-hide_banner", "-nostats"];
+      if (startSec !== undefined) ffmpegArgs.push("-ss", String(startSec));
+      if (durSec !== undefined) ffmpegArgs.push("-t", String(durSec));
+      ffmpegArgs.push("-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-");
+      const { stderr } = await execFileAsync("ffmpeg", ffmpegArgs, {
+        timeout: 30000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
       const iMatch = stderr.match(/I:\s*(-?\d+(?:\.\d+)?)\s*LUFS/);
       const tpMatch = stderr.match(/True peak:[\s\S]*?Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS/);
       const lraMatch = stderr.match(/LRA:\s*(-?\d+(?:\.\d+)?)\s*LU/);

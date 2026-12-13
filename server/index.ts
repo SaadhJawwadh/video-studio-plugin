@@ -434,9 +434,15 @@ async function main() {
     {
       title: "Get Pending Video Studio Annotations",
       description:
-        "Retrieve all unresolved timestamp/range/spatial edit annotations, inline caption edits, storyboard beat diffs, selected skills, and orchestration mode for the project.",
+        "Retrieve unresolved overall notes, timestamp/range/spatial edit annotations, inline caption edits, storyboard beat diffs, selected skills, and orchestration mode for the project. Pass videoPath to strictly scope notes and caption edits to a single video.",
       inputSchema: {
         projectId: z.string().optional(),
+        videoPath: z
+          .string()
+          .optional()
+          .describe(
+            "Optional workspace-relative video path to strictly scope returned notes and caption edits to a single video.",
+          ),
       },
     },
     async (args) => {
@@ -446,11 +452,15 @@ async function main() {
       if (!proj) {
         return makeErrorResult(`Project not found: ${pid}`);
       }
+      const targetVideoPath = args.videoPath?.trim() || undefined;
       const openAnnotations = proj.annotations
-        .filter((a) => !a.resolved)
+        .filter((a) => !a.resolved && (!targetVideoPath || a.videoPath === targetVideoPath))
         .map((a) => ({ ...a, scope: (a.scope ?? "precise") as AnnotationScope }));
       const overallNotes = openAnnotations.filter((a) => a.scope === "overall");
       const preciseAnnotations = openAnnotations.filter((a) => a.scope !== "overall");
+      const captionEdits = targetVideoPath
+        ? proj.captionEdits.filter((c) => !c.videoPath || c.videoPath === targetVideoPath)
+        : proj.captionEdits;
       const openStoryboardComments = (proj.storyboardComments ?? []).filter((c) => !c.resolved);
       const allSkills = discoverAllSkills(state.activeWorkspace, true);
       const selectedSkillDetails = proj.selectedSkills.map((id) => {
@@ -463,6 +473,8 @@ async function main() {
       const payload = {
         projectId: proj.id,
         title: proj.title,
+        targetVideoPath: targetVideoPath ?? null,
+        scopeMode: targetVideoPath ? "single_video" : "all_project_videos",
         mode: proj.mode,
         subtitleLang: proj.subtitleLang,
         executionMode: state.executionMode,
@@ -472,7 +484,7 @@ async function main() {
         openAnnotations,
         overallNotes,
         preciseAnnotations,
-        captionEdits: proj.captionEdits,
+        captionEdits,
         beatDiffs: proj.beatDiffs,
         openStoryboardComments,
         lastInteractionId: proj.publishMeta.lastInteractionId,
@@ -761,6 +773,7 @@ async function main() {
       const state = store.update((draft) => {
         if (args.themeSurface) draft.themeSurface = args.themeSurface as ThemeSurface;
         if (args.themeAccent) draft.themeAccent = args.themeAccent as ThemeAccent;
+        draft.themeCustomized = !(draft.themeSurface === "auto" && draft.themeAccent === "antigravity");
       });
       return makeTextResult("ok", { state });
     },
@@ -1048,6 +1061,7 @@ async function main() {
       description: "Save an inline caption wording or highlight edit diff.",
       inputSchema: {
         projectId: z.string(),
+        videoPath: z.string().optional(),
         index: z.number().int(),
         editStart: z.number(),
         editEnd: z.number(),
@@ -1062,10 +1076,14 @@ async function main() {
       const state = store.update((draft) => {
         const p = draft.projects[args.projectId];
         if (!p) return;
-        p.captionEdits = p.captionEdits.filter((c) => c.index !== args.index);
+        const targetVp = args.videoPath || "";
+        p.captionEdits = p.captionEdits.filter(
+          (c) => !(c.index === args.index && (c.videoPath || "") === targetVp),
+        );
         if (args.newText !== args.originalText || (args.newHl || "") !== (args.originalHl || "")) {
           p.captionEdits.push({
-            id: `cap-${args.index}`,
+            id: `cap-${args.index}-${targetVp ? targetVp.slice(-12) : "proj"}`,
+            videoPath: args.videoPath,
             index: args.index,
             editStart: args.editStart,
             editEnd: args.editEnd,
@@ -1121,13 +1139,23 @@ async function main() {
     server,
     "app_run_quick_qc",
     {
-      description: "Run automated ffprobe cadence, B-frame, bitrate, and LUFS QC check on a video.",
-      inputSchema: { projectId: z.string(), videoPath: z.string() },
+      description:
+        "Run automated ffprobe cadence, B-frame, bitrate, and LUFS QC check on a video (full video or a selected startSec..endSec range).",
+      inputSchema: {
+        projectId: z.string(),
+        videoPath: z.string(),
+        startSec: z.number().min(0).optional(),
+        endSec: z.number().min(0).optional(),
+      },
       _meta: appMeta,
     },
     async (args) => {
       const root = store.getState().activeWorkspace;
-      const report = await runQuickQcAudit(root, args.videoPath);
+      const range =
+        args.startSec !== undefined || args.endSec !== undefined
+          ? { startSec: args.startSec, endSec: args.endSec }
+          : undefined;
+      const report = await runQuickQcAudit(root, args.videoPath, range);
       const state = store.update((draft) => {
         const p = draft.projects[args.projectId];
         if (p) p.qcReport = report;

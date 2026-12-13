@@ -130,7 +130,8 @@ function defaultStudioState(defaultWorkspace) {
     executionMode: "turbo",
     modelProfile: "auto_orchestrator",
     themeSurface: "auto",
-    themeAccent: "orange",
+    themeAccent: "antigravity",
+    themeCustomized: false,
     projects: {},
     skillPresets: [...BUILTIN_PRESETS],
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -179,14 +180,19 @@ var StateStore = class {
           layerHistory: pm?.layerHistory ?? []
         };
       }
+      const themeSurface = raw.themeSurface || "auto";
+      const rawAccent = raw.themeAccent || "antigravity";
+      const themeCustomized = Boolean(raw.themeCustomized);
+      const themeAccent = !themeCustomized && rawAccent === "orange" && themeSurface === "auto" ? "antigravity" : rawAccent;
       return {
         ...base,
         ...raw,
         activeWorkspace: raw.activeWorkspace || defaultWorkspace,
         executionMode: raw.executionMode || "turbo",
         modelProfile: raw.modelProfile || "auto_orchestrator",
-        themeSurface: raw.themeSurface || "auto",
-        themeAccent: raw.themeAccent || "orange",
+        themeSurface,
+        themeAccent,
+        themeCustomized,
         activeTab: raw.activeTab || "watch",
         projects,
         skillPresets: mergedPresets
@@ -1307,7 +1313,7 @@ data: ${JSON.stringify(payload)}
     if (!isAuthorized(req, url)) return sendJson(res, 401, { error: "unauthorized" });
     const relPath = url.searchParams.get("path") || "";
     const start = Math.max(0, Number(url.searchParams.get("start") || 0));
-    const dur = Math.min(30, Math.max(1, Number(url.searchParams.get("dur") || 12)));
+    const dur = Math.min(60, Math.max(1, Number(url.searchParams.get("dur") || 12)));
     const workspaceRoot = store.getState().activeWorkspace;
     const absPath = resolveSafePath(workspaceRoot, relPath);
     if (!absPath || !fs3.existsSync(absPath)) {
@@ -1338,13 +1344,20 @@ data: ${JSON.stringify(payload)}
   const handleLoudness = async (req, res, url) => {
     if (!isAuthorized(req, url)) return sendJson(res, 401, { error: "unauthorized" });
     const relPath = url.searchParams.get("path") || "";
+    const startParam = url.searchParams.get("start");
+    const durParam = url.searchParams.get("dur");
+    const hasStart = startParam !== null && startParam !== "" && Number.isFinite(Number(startParam));
+    const hasDur = durParam !== null && durParam !== "" && Number.isFinite(Number(durParam));
+    const startSec = hasStart ? Math.max(0, Number(startParam)) : void 0;
+    const durSec = hasDur ? Math.min(600, Math.max(1, Number(durParam))) : void 0;
     const workspaceRoot = store.getState().activeWorkspace;
     const absPath = resolveSafePath(workspaceRoot, relPath);
     if (!absPath || !fs3.existsSync(absPath)) {
       return sendJson(res, 404, { error: "Media file not found" });
     }
     const stat = fs3.statSync(absPath);
-    const key = crypto.createHash("sha256").update(`lufs:${absPath}:${stat.mtimeMs}:${stat.size}`).digest("hex").slice(0, 20);
+    const rangeKey = startSec !== void 0 || durSec !== void 0 ? `:${(startSec ?? 0).toFixed(2)}:${durSec?.toFixed(2) ?? "end"}` : "";
+    const key = crypto.createHash("sha256").update(`lufs:${absPath}:${stat.mtimeMs}:${stat.size}${rangeKey}`).digest("hex").slice(0, 20);
     const cacheFile = path3.join(cacheDir, `lufs_${key}.json`);
     if (fs3.existsSync(cacheFile)) {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
@@ -1352,11 +1365,14 @@ data: ${JSON.stringify(payload)}
       return;
     }
     try {
-      const { stderr } = await execFileAsync2(
-        "ffmpeg",
-        ["-hide_banner", "-nostats", "-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-        { timeout: 3e4, maxBuffer: 4 * 1024 * 1024 }
-      );
+      const ffmpegArgs = ["-hide_banner", "-nostats"];
+      if (startSec !== void 0) ffmpegArgs.push("-ss", String(startSec));
+      if (durSec !== void 0) ffmpegArgs.push("-t", String(durSec));
+      ffmpegArgs.push("-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-");
+      const { stderr } = await execFileAsync2("ffmpeg", ffmpegArgs, {
+        timeout: 3e4,
+        maxBuffer: 4 * 1024 * 1024
+      });
       const iMatch = stderr.match(/I:\s*(-?\d+(?:\.\d+)?)\s*LUFS/);
       const tpMatch = stderr.match(/True peak:[\s\S]*?Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS/);
       const lraMatch = stderr.match(/LRA:\s*(-?\d+(?:\.\d+)?)\s*LU/);
@@ -1617,12 +1633,19 @@ import { execFile as execFile3 } from "node:child_process";
 import fs4 from "node:fs";
 import { promisify as promisify3 } from "node:util";
 var execFileAsync3 = promisify3(execFile3);
-async function runQuickQcAudit(workspaceRoot, videoRelPath) {
+async function runQuickQcAudit(workspaceRoot, videoRelPath, range) {
   const absPath = resolveSafePath(workspaceRoot, videoRelPath);
   if (!absPath || !fs4.existsSync(absPath)) {
     throw new Error(`Video not found in workspace: ${videoRelPath}`);
   }
   const probe = await probeMedia(workspaceRoot, videoRelPath);
+  const totalDur = probe?.durationSec ?? 0;
+  const reqStart = range?.startSec !== void 0 && Number.isFinite(range.startSec) ? Math.max(0, range.startSec) : void 0;
+  const reqEnd = range?.endSec !== void 0 && Number.isFinite(range.endSec) ? Math.max(0, range.endSec) : void 0;
+  const hasRange = reqStart !== void 0 || reqEnd !== void 0;
+  const startSec = hasRange ? Math.min(totalDur || Infinity, reqStart ?? 0) : 0;
+  const endSec = hasRange ? reqEnd !== void 0 ? Math.min(totalDur || reqEnd, reqEnd) : totalDur : totalDur;
+  const isScoped = hasRange && endSec > startSec + 0.05 && (startSec > 0.05 || totalDur > 0 && endSec < totalDur - 0.05);
   const anomalies = [];
   const metrics = {
     resolution: probe ? `${probe.width}x${probe.height}` : "unknown",
@@ -1657,8 +1680,13 @@ async function runQuickQcAudit(workspaceRoot, videoRelPath) {
     );
     const parsed = JSON.parse(stdout);
     const packets = parsed.packets ?? [];
-    const vPackets = packets.filter((p) => p.codec_type === "video");
-    const aPackets = packets.filter((p) => p.codec_type === "audio");
+    const inRange = (ptsStr) => {
+      if (!isScoped) return true;
+      const t = Number(ptsStr);
+      return Number.isFinite(t) && t >= startSec && t <= endSec;
+    };
+    const vPackets = packets.filter((p) => p.codec_type === "video" && inRange(p.pts_time));
+    const aPackets = packets.filter((p) => p.codec_type === "audio" && inRange(p.pts_time));
     const vPts = vPackets.map((p) => Number(p.pts_time)).filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
     const expectedDt = metrics.fps && metrics.fps > 20 ? 1 / metrics.fps : 1 / 30;
     let badDt = 0;
@@ -1692,10 +1720,12 @@ async function runQuickQcAudit(workspaceRoot, videoRelPath) {
     }
     const bFrames = ptsNeDts > 0 ? ptsNeDts : 0;
     const peakMbps = Number((peakBitsPerSec / 1e6).toFixed(2));
+    const vFirst = vPts.length > 0 ? vPts[0] : 0;
     const vLast = vPts.length > 0 ? vPts[vPts.length - 1] + expectedDt : 0;
-    const aPts = aPackets.map((p) => Number(p.pts_time)).filter((n) => Number.isFinite(n));
+    const aPts = aPackets.map((p) => Number(p.pts_time)).filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+    const aFirst = aPts.length > 0 ? aPts[0] : 0;
     const aLast = aPts.length > 0 ? aPts[aPts.length - 1] : 0;
-    const vaDelta = aPts.length > 0 ? Number(Math.abs(vLast - aLast).toFixed(4)) : 0;
+    const vaDelta = aPts.length > 0 && vPts.length > 0 ? isScoped ? Number(Math.abs(vLast - vFirst - (aLast - aFirst)).toFixed(4)) : Number(Math.abs(vLast - aLast).toFixed(4)) : 0;
     metrics.badDt = badDt;
     metrics.bFrames = bFrames;
     metrics.ptsNeDts = ptsNeDts;
@@ -1748,11 +1778,25 @@ async function runQuickQcAudit(workspaceRoot, videoRelPath) {
     });
   }
   try {
-    const { stderr } = await execFileAsync3(
-      "ffmpeg",
-      ["-hide_banner", "-nostats", "-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-      { timeout: 3e4, maxBuffer: 4 * 1024 * 1024 }
-    );
+    const ffmpegArgs = isScoped ? [
+      "-hide_banner",
+      "-nostats",
+      "-ss",
+      String(startSec),
+      "-t",
+      String(Math.max(0.5, endSec - startSec)),
+      "-i",
+      absPath,
+      "-af",
+      "ebur128=framelog=quiet",
+      "-f",
+      "null",
+      "-"
+    ] : ["-hide_banner", "-nostats", "-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-"];
+    const { stderr } = await execFileAsync3("ffmpeg", ffmpegArgs, {
+      timeout: 3e4,
+      maxBuffer: 4 * 1024 * 1024
+    });
     const lufsMatch = stderr.match(/I:\s*(-?\d+(?:\.\d+)?)\s*LUFS/);
     if (lufsMatch) {
       metrics.lufsIntegrated = Number(lufsMatch[1]);
@@ -1765,6 +1809,7 @@ async function runQuickQcAudit(workspaceRoot, videoRelPath) {
     source: "quick_probe",
     passed: !hasError,
     updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    ...isScoped ? { checkedRange: { startSec: Number(startSec.toFixed(2)), endSec: Number(endSec.toFixed(2)) } } : {},
     metrics,
     anomalies
   };
@@ -2265,9 +2310,12 @@ async function main() {
     "get_pending_annotations",
     {
       title: "Get Pending Video Studio Annotations",
-      description: "Retrieve all unresolved timestamp/range/spatial edit annotations, inline caption edits, storyboard beat diffs, selected skills, and orchestration mode for the project.",
+      description: "Retrieve unresolved overall notes, timestamp/range/spatial edit annotations, inline caption edits, storyboard beat diffs, selected skills, and orchestration mode for the project. Pass videoPath to strictly scope notes and caption edits to a single video.",
       inputSchema: {
-        projectId: z.string().optional()
+        projectId: z.string().optional(),
+        videoPath: z.string().optional().describe(
+          "Optional workspace-relative video path to strictly scope returned notes and caption edits to a single video."
+        )
       }
     },
     async (args) => {
@@ -2277,9 +2325,11 @@ async function main() {
       if (!proj) {
         return makeErrorResult(`Project not found: ${pid}`);
       }
-      const openAnnotations = proj.annotations.filter((a) => !a.resolved).map((a) => ({ ...a, scope: a.scope ?? "precise" }));
+      const targetVideoPath = args.videoPath?.trim() || void 0;
+      const openAnnotations = proj.annotations.filter((a) => !a.resolved && (!targetVideoPath || a.videoPath === targetVideoPath)).map((a) => ({ ...a, scope: a.scope ?? "precise" }));
       const overallNotes = openAnnotations.filter((a) => a.scope === "overall");
       const preciseAnnotations = openAnnotations.filter((a) => a.scope !== "overall");
+      const captionEdits = targetVideoPath ? proj.captionEdits.filter((c) => !c.videoPath || c.videoPath === targetVideoPath) : proj.captionEdits;
       const openStoryboardComments = (proj.storyboardComments ?? []).filter((c) => !c.resolved);
       const allSkills = discoverAllSkills(state.activeWorkspace, true);
       const selectedSkillDetails = proj.selectedSkills.map((id) => {
@@ -2289,6 +2339,8 @@ async function main() {
       const payload = {
         projectId: proj.id,
         title: proj.title,
+        targetVideoPath: targetVideoPath ?? null,
+        scopeMode: targetVideoPath ? "single_video" : "all_project_videos",
         mode: proj.mode,
         subtitleLang: proj.subtitleLang,
         executionMode: state.executionMode,
@@ -2298,7 +2350,7 @@ async function main() {
         openAnnotations,
         overallNotes,
         preciseAnnotations,
-        captionEdits: proj.captionEdits,
+        captionEdits,
         beatDiffs: proj.beatDiffs,
         openStoryboardComments,
         lastInteractionId: proj.publishMeta.lastInteractionId,
@@ -2563,6 +2615,7 @@ async function main() {
       const state = store.update((draft) => {
         if (args.themeSurface) draft.themeSurface = args.themeSurface;
         if (args.themeAccent) draft.themeAccent = args.themeAccent;
+        draft.themeCustomized = !(draft.themeSurface === "auto" && draft.themeAccent === "antigravity");
       });
       return makeTextResult("ok", { state });
     }
@@ -2829,6 +2882,7 @@ async function main() {
       description: "Save an inline caption wording or highlight edit diff.",
       inputSchema: {
         projectId: z.string(),
+        videoPath: z.string().optional(),
         index: z.number().int(),
         editStart: z.number(),
         editEnd: z.number(),
@@ -2843,10 +2897,14 @@ async function main() {
       const state = store.update((draft) => {
         const p = draft.projects[args.projectId];
         if (!p) return;
-        p.captionEdits = p.captionEdits.filter((c) => c.index !== args.index);
+        const targetVp = args.videoPath || "";
+        p.captionEdits = p.captionEdits.filter(
+          (c) => !(c.index === args.index && (c.videoPath || "") === targetVp)
+        );
         if (args.newText !== args.originalText || (args.newHl || "") !== (args.originalHl || "")) {
           p.captionEdits.push({
-            id: `cap-${args.index}`,
+            id: `cap-${args.index}-${targetVp ? targetVp.slice(-12) : "proj"}`,
+            videoPath: args.videoPath,
             index: args.index,
             editStart: args.editStart,
             editEnd: args.editEnd,
@@ -2900,13 +2958,19 @@ async function main() {
     server,
     "app_run_quick_qc",
     {
-      description: "Run automated ffprobe cadence, B-frame, bitrate, and LUFS QC check on a video.",
-      inputSchema: { projectId: z.string(), videoPath: z.string() },
+      description: "Run automated ffprobe cadence, B-frame, bitrate, and LUFS QC check on a video (full video or a selected startSec..endSec range).",
+      inputSchema: {
+        projectId: z.string(),
+        videoPath: z.string(),
+        startSec: z.number().min(0).optional(),
+        endSec: z.number().min(0).optional()
+      },
       _meta: appMeta
     },
     async (args) => {
       const root = store.getState().activeWorkspace;
-      const report = await runQuickQcAudit(root, args.videoPath);
+      const range = args.startSec !== void 0 || args.endSec !== void 0 ? { startSec: args.startSec, endSec: args.endSec } : void 0;
+      const report = await runQuickQcAudit(root, args.videoPath, range);
       const state = store.update((draft) => {
         const p = draft.projects[args.projectId];
         if (p) p.qcReport = report;

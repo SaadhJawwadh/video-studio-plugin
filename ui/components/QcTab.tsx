@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -24,10 +24,15 @@ interface QcTabProps {
   mediaToken: string;
   project: ProjectRecord;
   activeVideoPath?: string;
+  initialRange?: { videoPath: string; startSec: number; endSec: number } | null;
   skills: SkillEntry[];
   executionMode: ExecutionMode;
   modelProfile: ModelProfile;
-  onRunQuickQc: (videoPath: string) => Promise<void>;
+  onSelectVideo: (videoPath: string) => void;
+  onRunQuickQc: (
+    videoPath: string,
+    range?: { startSec?: number; endSec?: number },
+  ) => Promise<void>;
   onJumpToTimestamp: (videoPath: string, sec: number) => void;
   onNotice: (msg: string) => void;
 }
@@ -50,9 +55,11 @@ export const QcTab: React.FC<QcTabProps> = ({
   mediaToken,
   project,
   activeVideoPath,
+  initialRange,
   skills,
   executionMode,
   modelProfile,
+  onSelectVideo,
   onRunQuickQc,
   onJumpToTimestamp,
   onNotice,
@@ -61,10 +68,36 @@ export const QcTab: React.FC<QcTabProps> = ({
   const [zoomImg, setZoomImg] = useState<string | null>(null);
   const [lufs, setLufs] = useState<{ lufs: number | null; truePeakDbfs: number | null } | null>(null);
   const [bgSprint, setBgSprint] = useState(false);
+  const [qcScopeMode, setQcScopeMode] = useState<"full" | "range">("full");
+  const [rangeStartSec, setRangeStartSec] = useState(0);
+  const [rangeDurSec, setRangeDurSec] = useState(10);
 
-  const targetVideo =
-    activeVideoPath || project.masterVideos[0] || project.colorSyncFiles[0] || project.rawFiles[0] || "";
+  const allVideos = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...project.masterVideos,
+          ...project.colorSyncFiles,
+          ...project.rawFiles,
+          ...project.previewVideos,
+        ]),
+      ),
+    [project],
+  );
+
+  const targetVideo = activeVideoPath || allVideos[0] || "";
   const qc = project.qcReport;
+
+  useEffect(() => {
+    if (!initialRange) return;
+    if (!targetVideo || initialRange.videoPath === targetVideo) {
+      setQcScopeMode("range");
+      setRangeStartSec(Math.max(0, Number(initialRange.startSec.toFixed(2))));
+      setRangeDurSec(
+        Math.min(60, Math.max(1, Number((initialRange.endSec - initialRange.startSec).toFixed(1)))),
+      );
+    }
+  }, [initialRange, targetVideo]);
 
   useEffect(() => {
     if (!mediaBaseUrl || !targetVideo) {
@@ -72,8 +105,12 @@ export const QcTab: React.FC<QcTabProps> = ({
       return;
     }
     let cancelled = false;
+    const rangeQs =
+      qcScopeMode === "range"
+        ? `&start=${encodeURIComponent(String(rangeStartSec))}&dur=${encodeURIComponent(String(rangeDurSec))}`
+        : "";
     fetch(
-      `${mediaBaseUrl}/api/loudness?path=${encodeURIComponent(targetVideo)}&token=${encodeURIComponent(mediaToken)}`,
+      `${mediaBaseUrl}/api/loudness?path=${encodeURIComponent(targetVideo)}${rangeQs}&token=${encodeURIComponent(mediaToken)}`,
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -83,13 +120,27 @@ export const QcTab: React.FC<QcTabProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [mediaBaseUrl, mediaToken, targetVideo]);
+  }, [mediaBaseUrl, mediaToken, targetVideo, qcScopeMode, rangeStartSec, rangeDurSec]);
 
-  const duration = qc?.metrics.durationSec || project.probes[targetVideo]?.durationSec || 60;
+  const duration =
+    project.probes[targetVideo]?.durationSec ||
+    (qc?.videoPath === targetVideo ? qc.metrics.durationSec : undefined) ||
+    60;
+  const effectiveRangeEnd = Math.min(duration, rangeStartSec + rangeDurSec);
   const audioSlices = [
-    { label: "Start (0–12s)", start: 0, dur: Math.min(12, duration) },
-    { label: "Mid / Hidden-cut zone", start: Math.max(0, duration * 0.5 - 6), dur: Math.min(12, duration) },
-    { label: "Finale / CTA tail", start: Math.max(0, duration - 12), dur: Math.min(12, duration) },
+    ...(qcScopeMode === "range" && targetVideo
+      ? [
+          {
+            label: `Selected duration (${rangeStartSec.toFixed(1)}s–${effectiveRangeEnd.toFixed(1)}s)`,
+            start: rangeStartSec,
+            dur: Math.min(60, Math.max(1, effectiveRangeEnd - rangeStartSec)),
+            isCustom: true,
+          },
+        ]
+      : []),
+    { label: "Start (0–12s)", start: 0, dur: Math.min(12, duration), isCustom: false },
+    { label: "Mid / Hidden-cut zone", start: Math.max(0, duration * 0.5 - 6), dur: Math.min(12, duration), isCustom: false },
+    { label: "Finale / CTA tail", start: Math.max(0, duration - 12), dur: Math.min(12, duration), isCustom: false },
   ];
 
   const handleTurboFinishSprint = async () => {
@@ -101,7 +152,7 @@ export const QcTab: React.FC<QcTabProps> = ({
       "turbo",
       modelProfile,
       [
-        `Task: Run the 3-way Parallel Finish Sprint for "${project.id}" on ${targetVideo}.`,
+        `Task: Run the 3-way Parallel Finish Sprint for "${project.id}" on ONLY "${targetVideo}" (do not modify other videos in the project).`,
         `Use workflows/parallel_finish_sprint.py:`,
         `1. video-qc-auditor: cadence/freeze/contact-sheet + 3-slice audio QC -> push with load_qc_report.`,
         `2. Thumbnail generation via Nano Banana 9:16 using thumb_refs if present.`,
@@ -176,21 +227,123 @@ export const QcTab: React.FC<QcTabProps> = ({
             ) : null}{" "}
             Zero-stutter &amp; codec scorecard
           </h2>
-          <button
-            className="btn btn-sm btn-primary"
-            disabled={busy || !targetVideo}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await onRunQuickQc(targetVideo);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <Play size={12} /> {busy ? "Auditing..." : "Run automated QC"}
-          </button>
+          <div className="row">
+            {qc && (
+              <span className="scope-badge num">
+                {qc.checkedRange
+                  ? `Checked ${fmtTimecode(qc.checkedRange.startSec)} → ${fmtTimecode(qc.checkedRange.endSec)}`
+                  : "Checked: Full video"}
+              </span>
+            )}
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={busy || !targetVideo}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onRunQuickQc(
+                    targetVideo,
+                    qcScopeMode === "range"
+                      ? { startSec: rangeStartSec, endSec: effectiveRangeEnd }
+                      : undefined,
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Play size={12} /> {busy ? "Auditing..." : "Run automated QC"}
+            </button>
+          </div>
         </div>
+
+        {/* Single-video target & selectable check duration */}
+        <div className="range-check-bar">
+          <select
+            className="select select-compact"
+            style={{ flex: "1 1 180px", minWidth: 140 }}
+            value={targetVideo}
+            onChange={(e) => onSelectVideo(e.target.value)}
+            aria-label="QC target video"
+          >
+            {allVideos.length === 0 ? (
+              <option value="">No videos in project</option>
+            ) : (
+              allVideos.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))
+            )}
+          </select>
+
+          <div className="segmented" aria-label="QC check duration scope">
+            <button
+              className={`seg-btn ${qcScopeMode === "full" ? "active" : ""}`}
+              onClick={() => setQcScopeMode("full")}
+            >
+              Full video
+            </button>
+            <button
+              className={`seg-btn ${qcScopeMode === "range" ? "active" : ""}`}
+              onClick={() => setQcScopeMode("range")}
+            >
+              Selected duration
+            </button>
+          </div>
+
+          {qcScopeMode === "range" && (
+            <>
+              <label className="row muted" style={{ gap: 4 }}>
+                Start
+                <input
+                  type="number"
+                  min={0}
+                  max={Math.max(0, duration - 1)}
+                  step={0.5}
+                  className="input num-input-sm"
+                  aria-label="QC start seconds"
+                  value={rangeStartSec}
+                  onChange={(e) => setRangeStartSec(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </label>
+              <label className="row muted" style={{ gap: 4 }}>
+                Dur (s)
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, Math.min(60, Math.ceil(duration)))}
+                  step={1}
+                  className="input num-input-sm"
+                  aria-label="QC duration seconds"
+                  value={rangeDurSec}
+                  onChange={(e) =>
+                    setRangeDurSec(Math.min(60, Math.max(1, Number(e.target.value) || 1)))
+                  }
+                />
+              </label>
+              {[5, 10, 15, 30].map((d) => (
+                <button
+                  key={d}
+                  className={`btn btn-sm ${rangeDurSec === d ? "btn-primary" : ""}`}
+                  onClick={() => setRangeDurSec(d)}
+                >
+                  {d}s
+                </button>
+              ))}
+              <span className="num muted">
+                {fmtTimecode(rangeStartSec)} → {fmtTimecode(effectiveRangeEnd)} / {fmtTimecode(duration)}
+              </span>
+            </>
+          )}
+        </div>
+
+        {qc && targetVideo && qc.videoPath !== targetVideo && (
+          <div className="status-text warn">
+            Showing previous report for <span className="path-text">{qc.videoPath}</span> — click
+            &ldquo;Run automated QC&rdquo; to audit <span className="path-text">{targetVideo}</span>.
+          </div>
+        )}
 
         {qc ? (
           <>
@@ -282,7 +435,20 @@ export const QcTab: React.FC<QcTabProps> = ({
 
         <div className="grid-2">
           {audioSlices.map((sl) => (
-            <div key={sl.label} className="stack-sm">
+            <div
+              key={sl.label}
+              className="stack-sm"
+              style={
+                sl.isCustom
+                  ? {
+                      padding: 8,
+                      borderRadius: 8,
+                      border: "1px solid var(--vs-accent-ring)",
+                      background: "var(--vs-accent-soft)",
+                    }
+                  : undefined
+              }
+            >
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <strong>{sl.label}</strong>
                 <span className="num muted">@{sl.start.toFixed(1)}s</span>

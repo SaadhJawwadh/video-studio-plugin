@@ -57,6 +57,7 @@ export interface VideoAnnotation {
 
 export interface CaptionEdit {
   id: string;
+  videoPath?: string;
   index: number;
   editStart: number;
   editEnd: number;
@@ -143,6 +144,7 @@ export interface QcReport {
   source: "quick_probe" | "agent_deep_audit";
   passed: boolean;
   updatedAt: string;
+  checkedRange?: { startSec: number; endSec: number };
   metrics: QcMetrics;
   anomalies: QcAnomaly[];
   contactSheetPath?: string;
@@ -278,6 +280,7 @@ export interface StudioState {
   modelProfile: ModelProfile;
   themeSurface: ThemeSurface;
   themeAccent: ThemeAccent;
+  themeCustomized?: boolean;
   projects: Record<string, ProjectRecord>;
   skillPresets: SkillPreset[];
   updatedAt: string;

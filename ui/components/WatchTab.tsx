@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   Camera,
   Check,
   Columns,
@@ -8,6 +9,7 @@ import {
   Paperclip,
   Pause,
   Play,
+  Repeat,
   Send,
   SkipBack,
   SkipForward,
@@ -68,8 +70,15 @@ interface WatchTabProps {
   }) => Promise<void>;
   onToggleResolved: (annId: string) => Promise<void>;
   onDeleteAnnotation: (annId: string) => Promise<void>;
-  onSaveCaptionEdit: (cap: TimelineCaption, newText: string, newHl: string) => Promise<void>;
+  onSaveCaptionEdit: (
+    cap: TimelineCaption,
+    newText: string,
+    newHl: string,
+    videoPath?: string,
+  ) => Promise<void>;
   onCaptureFrame: (role: "speaker" | "broll", timeSec: number, videoPath: string) => Promise<void>;
+  onGoToIngest?: () => void;
+  onInspectRangeInQc?: (videoPath: string, startSec: number, endSec: number) => void;
   onCurrentTimeUpdate: (sec: number) => void;
   onNotice: (msg: string) => void;
 }
@@ -94,6 +103,8 @@ export const WatchTab: React.FC<WatchTabProps> = ({
   onDeleteAnnotation,
   onSaveCaptionEdit,
   onCaptureFrame,
+  onGoToIngest,
+  onInspectRangeInQc,
   onCurrentTimeUpdate,
   onNotice,
 }) => {
@@ -131,6 +142,9 @@ export const WatchTab: React.FC<WatchTabProps> = ({
   const [note, setNote] = useState("");
   const [inSec, setInSec] = useState<number | undefined>(undefined);
   const [outSec, setOutSec] = useState<number | undefined>(undefined);
+  const [loopRange, setLoopRange] = useState(false);
+  const [timelineDragStart, setTimelineDragStart] = useState<number | null>(null);
+  const [scopeAllVideos, setScopeAllVideos] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
   const [overallNote, setOverallNote] = useState("");
   const [overallTag, setOverallTag] = useState<AnnotationTag>("general");
@@ -175,6 +189,15 @@ export const WatchTab: React.FC<WatchTabProps> = ({
   const compareVideo = compareVideoPath || allVideos.find((v) => v !== currentVideo) || currentVideo;
   const srcA = mediaUrl(mediaBaseUrl, mediaToken, currentVideo);
   const srcB = mediaUrl(mediaBaseUrl, mediaToken, compareVideo);
+
+  useEffect(() => {
+    setInSec(undefined);
+    setOutSec(undefined);
+    setLoopRange(false);
+    setFloatingOpen(false);
+    setDraftSpatial(undefined);
+    setEditingCap(null);
+  }, [currentVideo]);
 
   useEffect(() => {
     if (!app) return;
@@ -386,30 +409,42 @@ export const WatchTab: React.FC<WatchTabProps> = ({
     return mapEditToRawClient(currentTime, timeline.segments);
   }, [currentTime, timeline]);
 
-  const activeAnnotations = useMemo(
-    () => project.annotations.filter((a) => (showResolved ? true : !a.resolved)),
-    [project.annotations, showResolved],
+  const currentVideoAnnotations = useMemo(
+    () => project.annotations.filter((a) => a.videoPath === currentVideo),
+    [project.annotations, currentVideo],
   );
+  const otherVideosOpenCount = useMemo(
+    () => project.annotations.filter((a) => !a.resolved && a.videoPath !== currentVideo).length,
+    [project.annotations, currentVideo],
+  );
+  const openAnnotations = useMemo(
+    () => currentVideoAnnotations.filter((a) => !a.resolved),
+    [currentVideoAnnotations],
+  );
+  const currentVideoCaptionEdits = useMemo(
+    () => project.captionEdits.filter((c) => !c.videoPath || c.videoPath === currentVideo),
+    [project.captionEdits, currentVideo],
+  );
+  const browsableAnnotations = useMemo(() => {
+    const source = scopeAllVideos ? project.annotations : currentVideoAnnotations;
+    return source.filter((a) => (showResolved ? true : !a.resolved));
+  }, [scopeAllVideos, project.annotations, currentVideoAnnotations, showResolved]);
   const overallCount = useMemo(
-    () => activeAnnotations.filter((a) => a.scope === "overall").length,
-    [activeAnnotations],
+    () => browsableAnnotations.filter((a) => a.scope === "overall").length,
+    [browsableAnnotations],
   );
   const preciseCount = useMemo(
-    () => activeAnnotations.filter((a) => a.scope !== "overall").length,
-    [activeAnnotations],
+    () => browsableAnnotations.filter((a) => a.scope !== "overall").length,
+    [browsableAnnotations],
   );
   const filteredAnnotations = useMemo(
     () =>
       noteScopeFilter === "all"
-        ? activeAnnotations
-        : activeAnnotations.filter((a) =>
+        ? browsableAnnotations
+        : browsableAnnotations.filter((a) =>
             noteScopeFilter === "overall" ? a.scope === "overall" : a.scope !== "overall",
           ),
-    [activeAnnotations, noteScopeFilter],
-  );
-  const openAnnotations = useMemo(
-    () => project.annotations.filter((a) => !a.resolved),
-    [project.annotations],
+    [browsableAnnotations, noteScopeFilter],
   );
   const visibleOverlays = useMemo(
     () =>
@@ -417,10 +452,9 @@ export const WatchTab: React.FC<WatchTabProps> = ({
         (a) =>
           a.scope !== "overall" &&
           a.spatial &&
-          a.videoPath === currentVideo &&
           Math.abs(a.timeSec - currentTime) <= 0.9,
       ),
-    [openAnnotations, currentVideo, currentTime],
+    [openAnnotations, currentTime],
   );
 
   const handleCreateAnnotation = async () => {
@@ -479,14 +513,26 @@ export const WatchTab: React.FC<WatchTabProps> = ({
           : "";
         return `- [${a.tag}] ${rng}${rawNote} | ${a.videoPath}${sp}: ${a.note}`;
       });
-    const capLines = project.captionEdits.map(
+    const capLines = currentVideoCaptionEdits.map(
       (c) => `- [caption #${c.index} ${fmtTimecode(c.editStart)}]: "${c.originalText}" -> "${c.newText}" (hl: "${c.newHl || ""}")`,
     );
     const blocks: string[] = [];
+    if (currentVideo) {
+      blocks.push(`Target video: ${currentVideo} (ONLY edit this video — do not touch other project videos)`);
+    }
     if (overallLines.length) blocks.push("Overall video notes:\n" + overallLines.join("\n"));
     if (preciseLines.length) blocks.push("Precise timestamp & spatial notes:\n" + preciseLines.join("\n"));
     if (capLines.length) blocks.push("Caption edits:\n" + capLines.join("\n"));
     return blocks.join("\n\n");
+  };
+
+  const hasValidRange = inSec !== undefined && outSec !== undefined && outSec > inSec + 0.05;
+  const applyPresetDuration = (secLen: number) => {
+    const start = Number((inSec ?? currentTime).toFixed(2));
+    const maxT = duration || timeline?.totalSec || start + secLen;
+    const end = Number(Math.min(maxT, start + secLen).toFixed(2));
+    setInSec(start);
+    setOutSec(end);
   };
 
   // Position floating comment card right next to the user's drawing without overflowing the stage
@@ -631,7 +677,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
           </div>
         )}
 
-        <div className="player-stage">
+        <div className={`player-stage ${srcA ? "" : "empty"}`}>
           <div className={`player-frame-wrap ${aspectLandscape ? "landscape" : ""}`}>
             {srcA ? (
               <>
@@ -647,6 +693,13 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                   }}
                   onTimeUpdate={(e) => {
                     const t = e.currentTarget.currentTime;
+                    if (loopRange && hasValidRange && inSec !== undefined && outSec !== undefined && t >= outSec) {
+                      e.currentTarget.currentTime = inSec;
+                      if (videoBRef.current && splitCompare) videoBRef.current.currentTime = inSec;
+                      setCurrentTime(inSec);
+                      onCurrentTimeUpdate(inSec);
+                      return;
+                    }
                     setCurrentTime(t);
                     onCurrentTimeUpdate(t);
                   }}
@@ -679,8 +732,13 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                 )}
               </>
             ) : (
-              <div className="body-muted" style={{ padding: 28, textAlign: "center" }}>
-                Upload or select a video in Ingest to start watching.
+              <div className="stack-sm" style={{ padding: 28, alignItems: "center", textAlign: "center" }}>
+                <div className="body-muted">Upload or select a video in Ingest to start watching.</div>
+                {onGoToIngest && (
+                  <button className="btn btn-sm btn-primary" onClick={onGoToIngest}>
+                    Go to Ingest
+                  </button>
+                )}
               </div>
             )}
 
@@ -758,13 +816,15 @@ export const WatchTab: React.FC<WatchTabProps> = ({
               )}
             </svg>
 
-            <div
-              className="draw-canvas-layer"
-              style={{ cursor: drawMode === "scrub" ? "pointer" : "crosshair" }}
-              onMouseDown={handleDrawDown}
-              onMouseMove={handleDrawMove}
-              onMouseUp={handleDrawUp}
-            />
+            {srcA && (
+              <div
+                className="draw-canvas-layer"
+                style={{ cursor: drawMode === "scrub" ? "pointer" : "crosshair" }}
+                onMouseDown={handleDrawDown}
+                onMouseMove={handleDrawMove}
+                onMouseUp={handleDrawUp}
+              />
+            )}
           </div>
 
           {/* Floating Inline Comment Popover — appears right where you drew! */}
@@ -782,16 +842,48 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                   {fmtTimecode(inSec ?? currentTime)}
                   {outSec !== undefined ? ` → ${fmtTimecode(outSec)}` : ""}
                 </span>
-                <button
-                  className="btn btn-sm btn-ghost"
-                  style={{ padding: "2px 5px" }}
-                  onClick={() => {
-                    setFloatingOpen(false);
-                    setDraftSpatial(undefined);
-                  }}
-                >
-                  <X size={13} />
-                </button>
+                <div className="row" style={{ gap: 4 }}>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    style={{ padding: "2px 6px" }}
+                    onClick={() => applyPresetDuration(3)}
+                    title="Extend mark to +3s duration"
+                  >
+                    +3s
+                  </button>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    style={{ padding: "2px 6px" }}
+                    onClick={() => applyPresetDuration(5)}
+                    title="Extend mark to +5s duration"
+                  >
+                    +5s
+                  </button>
+                  {(inSec !== undefined || outSec !== undefined) && (
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      style={{ padding: "2px 5px" }}
+                      onClick={() => {
+                        setInSec(undefined);
+                        setOutSec(undefined);
+                        setLoopRange(false);
+                      }}
+                      title="Clear range"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    style={{ padding: "2px 5px" }}
+                    onClick={() => {
+                      setFloatingOpen(false);
+                      setDraftSpatial(undefined);
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
               </div>
 
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -847,17 +939,18 @@ export const WatchTab: React.FC<WatchTabProps> = ({
         {/* Transport Bar */}
         <div className="row" style={{ justifyContent: "space-between" }}>
           <div className="row" style={{ gap: 5 }}>
-            <button className="btn btn-sm" onClick={() => stepFrame(-1)} title="Previous frame (,)">
+            <button className="btn btn-sm" disabled={!srcA} onClick={() => stepFrame(-1)} title="Previous frame (,)">
               <SkipBack size={13} />
             </button>
-            <button className="btn btn-sm btn-primary" onClick={togglePlay} title="Play/Pause (Space / K)">
+            <button className="btn btn-sm btn-primary" disabled={!srcA} onClick={togglePlay} title="Play/Pause (Space / K)">
               {playing ? <Pause size={13} /> : <Play size={13} style={{ marginLeft: 1 }} />}
             </button>
-            <button className="btn btn-sm" onClick={() => stepFrame(1)} title="Next frame (.)">
+            <button className="btn btn-sm" disabled={!srcA} onClick={() => stepFrame(1)} title="Next frame (.)">
               <SkipForward size={13} />
             </button>
             <button
               className="btn btn-sm num"
+              disabled={!srcA}
               onClick={() => {
                 const next = speed === 1 ? 1.5 : speed === 1.5 ? 2 : speed === 2 ? 0.5 : 1;
                 setSpeed(next);
@@ -869,6 +962,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             </button>
             <button
               className="btn btn-sm"
+              disabled={!srcA}
               onClick={() => setInSec(Number(currentTime.toFixed(2)))}
               title="Set in point [I]"
             >
@@ -876,6 +970,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             </button>
             <button
               className="btn btn-sm"
+              disabled={!srcA}
               onClick={() => {
                 setOutSec(Number(currentTime.toFixed(2)));
                 setFloatingOpen(true);
@@ -886,6 +981,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             </button>
             <button
               className="btn btn-sm"
+              disabled={!srcA}
               onClick={() => {
                 pauseAll();
                 setFloatingOpen(true);
@@ -941,6 +1037,101 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             <span className="muted">/ {fmtTimecode(duration)}</span>
           </div>
         </div>
+
+        {/* Selectable Duration / Check Range Bar */}
+        {currentVideo && (
+          <div className="range-check-bar" aria-label="Check duration range">
+            <span className="muted" style={{ fontWeight: 600 }}>Check range</span>
+            <input
+              type="number"
+              min={0}
+              max={totalDur || undefined}
+              step={0.5}
+              className="input num-input-sm"
+              placeholder="Start"
+              aria-label="Range start seconds"
+              value={inSec ?? ""}
+              onChange={(e) => {
+                const v = e.target.value === "" ? undefined : Math.max(0, Number(e.target.value));
+                setInSec(v !== undefined && Number.isFinite(v) ? v : undefined);
+              }}
+            />
+            <span className="muted">→</span>
+            <input
+              type="number"
+              min={0}
+              max={totalDur || undefined}
+              step={0.5}
+              className="input num-input-sm"
+              placeholder="End"
+              aria-label="Range end seconds"
+              value={outSec ?? ""}
+              onChange={(e) => {
+                const v = e.target.value === "" ? undefined : Math.max(0, Number(e.target.value));
+                setOutSec(v !== undefined && Number.isFinite(v) ? v : undefined);
+              }}
+            />
+            {[3, 5, 10, 15].map((secLen) => (
+              <button
+                key={secLen}
+                className="btn btn-sm"
+                disabled={!srcA}
+                onClick={() => applyPresetDuration(secLen)}
+                title={`Select ${secLen}s check window from playhead or In point`}
+              >
+                +{secLen}s
+              </button>
+            ))}
+            <button
+              className={`btn btn-sm ${loopRange && hasValidRange ? "btn-primary" : ""}`}
+              disabled={!hasValidRange || !srcA}
+              onClick={() => {
+                const next = !loopRange;
+                setLoopRange(next);
+                if (next && inSec !== undefined && outSec !== undefined) {
+                  if (currentTime < inSec || currentTime >= outSec) seekTo(inSec);
+                  if (!playing) togglePlay();
+                }
+              }}
+              title="Loop playback within selected range"
+            >
+              <Repeat size={12} /> Loop
+            </button>
+            {onInspectRangeInQc && (
+              <button
+                className="btn btn-sm"
+                disabled={!hasValidRange || !currentVideo}
+                onClick={() => onInspectRangeInQc(currentVideo, inSec!, outSec!)}
+                title="Run QC & loudness check on this exact duration"
+              >
+                <Activity size={12} /> QC range
+              </button>
+            )}
+            <button
+              className="btn btn-sm"
+              disabled={!hasValidRange || !currentVideo}
+              onClick={() => {
+                pauseAll();
+                setFloatingOpen(true);
+              }}
+              title="Attach edit note to this duration range"
+            >
+              Note range
+            </button>
+            {(inSec !== undefined || outSec !== undefined) && (
+              <button
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  setInSec(undefined);
+                  setOutSec(undefined);
+                  setLoopRange(false);
+                }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4-Lane Visual Timeline */}
@@ -955,12 +1146,43 @@ export const WatchTab: React.FC<WatchTabProps> = ({
 
           <div
             style={{ position: "relative", cursor: "pointer", minWidth: 0 }}
+            title="Click to seek · Shift+drag to select check duration"
+            onMouseDown={(e) => {
+              if (!e.shiftKey) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              const t = Number((frac * totalDur).toFixed(2));
+              setTimelineDragStart(t);
+              setInSec(t);
+              setOutSec(t);
+            }}
+            onMouseMove={(e) => {
+              if (timelineDragStart === null) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              const t = Number((frac * totalDur).toFixed(2));
+              setInSec(Math.min(timelineDragStart, t));
+              setOutSec(Math.max(timelineDragStart, t));
+            }}
+            onMouseUp={() => {
+              if (timelineDragStart !== null) setTimelineDragStart(null);
+            }}
             onClick={(e) => {
+              if (e.shiftKey || timelineDragStart !== null) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
               seekTo(frac * totalDur);
             }}
           >
+            {hasValidRange && inSec !== undefined && outSec !== undefined && (
+              <div
+                className="timeline-range-highlight"
+                style={{
+                  left: `${(inSec / totalDur) * 100}%`,
+                  width: `${Math.max(0.5, ((outSec - inSec) / totalDur) * 100)}%`,
+                }}
+              />
+            )}
             <div className="playhead-line" style={{ left: `${(currentTime / totalDur) * 100}%` }} />
 
             <div className="lane-row" style={{ marginBottom: 6 }}>
@@ -1061,7 +1283,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                   }}
                 />
               ))}
-              {project.annotations
+              {currentVideoAnnotations
                 .filter((ann) => ann.scope !== "overall")
                 .map((ann) => (
                   <div
@@ -1115,7 +1337,7 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             <button
               className="btn btn-sm btn-primary"
               onClick={async () => {
-                await onSaveCaptionEdit(editingCap, capText, capHl);
+                await onSaveCaptionEdit(editingCap, capText, capHl, currentVideo || undefined);
                 setEditingCap(null);
                 onNotice(`Saved caption diff #${editingCap.index}.`);
               }}
@@ -1129,15 +1351,22 @@ export const WatchTab: React.FC<WatchTabProps> = ({
       {/* Compact Edit Queue Below (No Side Panel Required!) */}
       <section className="surface-block stack-md">
         <div className="section-header" style={{ marginBottom: 0 }}>
-          <h3 className="section-heading">
-            Edit queue ({openAnnotations.length} open
-            {project.captionEdits.length ? ` · ${project.captionEdits.length} captions` : ""})
-          </h3>
+          <div className="row">
+            <h3 className="section-heading">
+              Edit queue ({openAnnotations.length} open
+              {currentVideoCaptionEdits.length ? ` · ${currentVideoCaptionEdits.length} captions` : ""})
+            </h3>
+            {currentVideo && (
+              <span className="video-target-pill" title={`Scoped strictly to ${currentVideo}`}>
+                Target: {currentVideo.split("/").pop()}
+              </span>
+            )}
+          </div>
           <div className="row">
             <div className="segmented" aria-label="Filter notes by scope">
               {(
                 [
-                  ["all", `All (${activeAnnotations.length})`],
+                  ["all", `All (${browsableAnnotations.length})`],
                   ["overall", `Overall (${overallCount})`],
                   ["precise", `Precise (${preciseCount})`],
                 ] as const
@@ -1151,6 +1380,16 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                 </button>
               ))}
             </div>
+            {otherVideosOpenCount > 0 && (
+              <label className="row muted" style={{ cursor: "pointer" }} title="Browse notes from other videos (sending edits still targets only the active video)">
+                <input
+                  type="checkbox"
+                  checked={scopeAllVideos}
+                  onChange={(e) => setScopeAllVideos(e.target.checked)}
+                />
+                All videos (+{otherVideosOpenCount})
+              </label>
+            )}
             <label className="row muted" style={{ cursor: "pointer" }}>
               <input
                 type="checkbox"
@@ -1161,19 +1400,21 @@ export const WatchTab: React.FC<WatchTabProps> = ({
             </label>
             <button
               className="btn btn-sm"
-              disabled={openAnnotations.length === 0 && project.captionEdits.length === 0}
+              disabled={!currentVideo || (openAnnotations.length === 0 && currentVideoCaptionEdits.length === 0)}
               onClick={async () => {
                 const summary = formatAnnotationSummary();
                 if (!summary) return;
-                const label = `Video Studio: ${openAnnotations.length} note(s), ${project.captionEdits.length} caption edit(s)`;
+                const shortName = currentVideo.split("/").pop() || currentVideo;
+                const label = `${shortName}: ${openAnnotations.length} note(s), ${currentVideoCaptionEdits.length} caption edit(s)`;
                 await attachStudioContextPill(app, label, summary, onNotice);
               }}
+              title="Attach notes for ONLY the active video"
             >
               <Paperclip size={13} /> Attach pill
             </button>
             <button
               className="btn btn-sm btn-primary"
-              disabled={openAnnotations.length === 0 && project.captionEdits.length === 0}
+              disabled={!currentVideo || (openAnnotations.length === 0 && currentVideoCaptionEdits.length === 0)}
               onClick={async () => {
                 const summary = formatAnnotationSummary();
                 if (!summary) return;
@@ -1184,13 +1425,15 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                   executionMode,
                   modelProfile,
                   [
-                    `Apply these Video Studio edit notes & caption diffs for project "${project.id}":`,
+                    `Apply these Video Studio edit notes & caption diffs for project "${project.id}" on "${currentVideo}":`,
                     summary,
-                    `Use get_pending_annotations(projectId="${project.id}") to read overallNotes + exact coordinates/raw timestamps in preciseAnnotations, apply edits cleanly, verify QC, and call mark_annotations_resolved when complete.`,
+                    `IMPORTANT: Modify and re-render ONLY "${currentVideo}". Leave all other videos in the project untouched.`,
+                    `Use get_pending_annotations(projectId="${project.id}", videoPath="${currentVideo}") to read overallNotes + exact coordinates/raw timestamps in preciseAnnotations, apply edits cleanly, verify QC, and call mark_annotations_resolved when complete.`,
                   ].join("\n\n"),
                 );
                 await dispatchToAgent(app, brief, { onNotice });
               }}
+              title="Dispatch edits for ONLY the active video"
             >
               <Send size={13} /> Send edits to agent
             </button>
@@ -1278,6 +1521,9 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                         <span className="num muted">
                           {a.spatial.kind} ({a.spatial.px.x},{a.spatial.px.y})
                         </span>
+                      )}
+                      {scopeAllVideos && a.videoPath !== currentVideo && (
+                        <span className="muted path-text">· {a.videoPath.split("/").pop()}</span>
                       )}
                     </div>
                     <div style={{ marginTop: 2 }}>{a.note}</div>

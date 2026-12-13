@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 export async function runQuickQcAudit(
   workspaceRoot: string,
   videoRelPath: string,
+  range?: { startSec?: number; endSec?: number },
 ): Promise<QcReport> {
   const absPath = resolveSafePath(workspaceRoot, videoRelPath);
   if (!absPath || !fs.existsSync(absPath)) {
@@ -16,6 +17,27 @@ export async function runQuickQcAudit(
   }
 
   const probe = await probeMedia(workspaceRoot, videoRelPath);
+  const totalDur = probe?.durationSec ?? 0;
+  const reqStart =
+    range?.startSec !== undefined && Number.isFinite(range.startSec)
+      ? Math.max(0, range.startSec)
+      : undefined;
+  const reqEnd =
+    range?.endSec !== undefined && Number.isFinite(range.endSec)
+      ? Math.max(0, range.endSec)
+      : undefined;
+  const hasRange = reqStart !== undefined || reqEnd !== undefined;
+  const startSec = hasRange ? Math.min(totalDur || Infinity, reqStart ?? 0) : 0;
+  const endSec = hasRange
+    ? reqEnd !== undefined
+      ? Math.min(totalDur || reqEnd, reqEnd)
+      : totalDur
+    : totalDur;
+  const isScoped =
+    hasRange &&
+    endSec > startSec + 0.05 &&
+    (startSec > 0.05 || (totalDur > 0 && endSec < totalDur - 0.05));
+
   const anomalies: QcAnomaly[] = [];
   const metrics: QcMetrics = {
     resolution: probe ? `${probe.width}x${probe.height}` : "unknown",
@@ -63,8 +85,13 @@ export async function runQuickQcAudit(
     };
 
     const packets = parsed.packets ?? [];
-    const vPackets = packets.filter((p) => p.codec_type === "video");
-    const aPackets = packets.filter((p) => p.codec_type === "audio");
+    const inRange = (ptsStr?: string) => {
+      if (!isScoped) return true;
+      const t = Number(ptsStr);
+      return Number.isFinite(t) && t >= startSec && t <= endSec;
+    };
+    const vPackets = packets.filter((p) => p.codec_type === "video" && inRange(p.pts_time));
+    const aPackets = packets.filter((p) => p.codec_type === "audio" && inRange(p.pts_time));
 
     const vPts = vPackets
       .map((p) => Number(p.pts_time))
@@ -111,10 +138,20 @@ export async function runQuickQcAudit(
     // Estimate B-frames by checking if any packet DTS order differs from PTS order
     const bFrames = ptsNeDts > 0 ? ptsNeDts : 0;
     const peakMbps = Number((peakBitsPerSec / 1_000_000).toFixed(2));
+    const vFirst = vPts.length > 0 ? vPts[0] : 0;
     const vLast = vPts.length > 0 ? vPts[vPts.length - 1] + expectedDt : 0;
-    const aPts = aPackets.map((p) => Number(p.pts_time)).filter((n) => Number.isFinite(n));
+    const aPts = aPackets
+      .map((p) => Number(p.pts_time))
+      .filter((n) => Number.isFinite(n))
+      .sort((a, b) => a - b);
+    const aFirst = aPts.length > 0 ? aPts[0] : 0;
     const aLast = aPts.length > 0 ? aPts[aPts.length - 1] : 0;
-    const vaDelta = aPts.length > 0 ? Number(Math.abs(vLast - aLast).toFixed(4)) : 0;
+    const vaDelta =
+      aPts.length > 0 && vPts.length > 0
+        ? isScoped
+          ? Number(Math.abs(vLast - vFirst - (aLast - aFirst)).toFixed(4))
+          : Number(Math.abs(vLast - aLast).toFixed(4))
+        : 0;
 
     metrics.badDt = badDt;
     metrics.bFrames = bFrames;
@@ -171,11 +208,27 @@ export async function runQuickQcAudit(
 
   // Optional LUFS measurement via ebur128
   try {
-    const { stderr } = await execFileAsync(
-      "ffmpeg",
-      ["-hide_banner", "-nostats", "-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-      { timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-    );
+    const ffmpegArgs = isScoped
+      ? [
+          "-hide_banner",
+          "-nostats",
+          "-ss",
+          String(startSec),
+          "-t",
+          String(Math.max(0.5, endSec - startSec)),
+          "-i",
+          absPath,
+          "-af",
+          "ebur128=framelog=quiet",
+          "-f",
+          "null",
+          "-",
+        ]
+      : ["-hide_banner", "-nostats", "-i", absPath, "-af", "ebur128=framelog=quiet", "-f", "null", "-"];
+    const { stderr } = await execFileAsync("ffmpeg", ffmpegArgs, {
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
     const lufsMatch = stderr.match(/I:\s*(-?\d+(?:\.\d+)?)\s*LUFS/);
     if (lufsMatch) {
       metrics.lufsIntegrated = Number(lufsMatch[1]);
@@ -190,6 +243,9 @@ export async function runQuickQcAudit(
     source: "quick_probe",
     passed: !hasError,
     updatedAt: new Date().toISOString(),
+    ...(isScoped
+      ? { checkedRange: { startSec: Number(startSec.toFixed(2)), endSec: Number(endSec.toFixed(2)) } }
+      : {}),
     metrics,
     anomalies,
   };

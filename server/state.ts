@@ -118,7 +118,8 @@ export function defaultStudioState(defaultWorkspace: string): StudioState {
     executionMode: "turbo",
     modelProfile: "auto_orchestrator",
     themeSurface: "auto",
-    themeAccent: "orange",
+    themeAccent: "antigravity",
+    themeCustomized: false,
     projects: {},
     skillPresets: [...BUILTIN_PRESETS],
     updatedAt: new Date().toISOString(),
@@ -170,14 +171,22 @@ export class StateStore {
           layerHistory: pm?.layerHistory ?? [],
         };
       }
+      const themeSurface = (raw.themeSurface as ThemeSurface) || "auto";
+      const rawAccent = (raw.themeAccent as ThemeAccent) || "antigravity";
+      const themeCustomized = Boolean(raw.themeCustomized);
+      const themeAccent: ThemeAccent =
+        !themeCustomized && rawAccent === "orange" && themeSurface === "auto"
+          ? "antigravity"
+          : rawAccent;
       return {
         ...base,
         ...raw,
         activeWorkspace: raw.activeWorkspace || defaultWorkspace,
         executionMode: (raw.executionMode as ExecutionMode) || "turbo",
         modelProfile: (raw.modelProfile as ModelProfile) || "auto_orchestrator",
-        themeSurface: (raw.themeSurface as ThemeSurface) || "auto",
-        themeAccent: (raw.themeAccent as ThemeAccent) || "orange",
+        themeSurface,
+        themeAccent,
+        themeCustomized,
         activeTab: (raw.activeTab as StudioTabId) || "watch",
         projects,
         skillPresets: mergedPresets,

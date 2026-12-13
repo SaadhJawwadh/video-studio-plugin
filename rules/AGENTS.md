@@ -10,6 +10,7 @@ When working on any video editing, storyboard, QC, thumbnail, or publishing task
 
 2. **Resolve Annotations, Storyboard Comments & Inline Diffs Precisely:**
    - Whenever the user references Video Studio marks, overall video notes, storyboard feedback, or context pills, call `get_pending_annotations` first to retrieve overall video notes (`overallNotes`), exact Edit + Raw timestamps, `1080x1920` spatial `(x, y, w, h)` pin/box/arrow coordinates (`preciseAnnotations`), inline caption edits, storyboard beat diffs, and open storyboard comments.
+   - **Single-Video Edit Scope:** Whenever the user marks, annotates, or dispatches edits for a specific video (`videoPath`), ALWAYS pass `videoPath` to `get_pending_annotations(projectId, videoPath)` and edit/re-render **ONLY** that single video — never modify, overwrite, or apply those edits to other videos in the project unless explicitly instructed.
    - After implementing edits and verifying them, call `mark_annotations_resolved` with the handled annotation and storyboard comment IDs.
 
 3. **Honor the Dynamic Skill Selector:**
