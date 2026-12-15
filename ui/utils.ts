@@ -238,3 +238,86 @@ export async function attachStudioContextPill(
   onNotice?.(`Attached pill: "${label}" — speak or type your next message to apply.`);
   return true;
 }
+
+export interface PublishTimeSlot {
+  id: string;
+  value: string;
+  label: string;
+  reason: string;
+}
+
+export function getLocalTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local";
+  } catch {
+    return "Local";
+  }
+}
+
+export function formatLocalDateTimeInput(d: Date): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
+export function offsetLocalDateTime(isoLocal: string, addHours: number): string {
+  const m = isoLocal.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!m) return isoLocal;
+  const d = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    0,
+    0,
+  );
+  d.setMinutes(d.getMinutes() + Math.round(addHours * 60));
+  return formatLocalDateTimeInput(d);
+}
+
+export function getRecommendedPublishSlots(
+  platform: "youtube" | "facebook",
+  now = new Date(),
+): PublishTimeSlot[] {
+  const windows =
+    platform === "youtube"
+      ? [
+          { h: 19, m: 0, reason: "Evening peak" },
+          { h: 12, m: 30, reason: "Lunch break" },
+          { h: 21, m: 0, reason: "Late prime" },
+          { h: 9, m: 0, reason: "Morning feed" },
+        ]
+      : [
+          { h: 20, m: 0, reason: "Evening prime" },
+          { h: 15, m: 0, reason: "Afternoon boost" },
+          { h: 12, m: 0, reason: "Lunch scroll" },
+          { h: 10, m: 0, reason: "Next morning" },
+        ];
+
+  const minLeadMs = 30 * 60 * 1000;
+  const slots = windows.map((w, idx) => {
+    const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), w.h, w.m, 0, 0);
+    let dayLabel = "Today";
+    if (candidate.getTime() - now.getTime() < minLeadMs) {
+      candidate.setDate(candidate.getDate() + 1);
+      dayLabel = "Tomorrow";
+    }
+    const hour12 = candidate.getHours() % 12 || 12;
+    const ampm = candidate.getHours() >= 12 ? "PM" : "AM";
+    const mins = String(candidate.getMinutes()).padStart(2, "0");
+    return {
+      id: `${platform}-${idx}`,
+      value: formatLocalDateTimeInput(candidate),
+      label: `${dayLabel} · ${hour12}:${mins} ${ampm}`,
+      reason: w.reason,
+      ts: candidate.getTime(),
+    };
+  });
+
+  slots.sort((a, b) => a.ts - b.ts);
+  return slots.map(({ ts: _ts, ...rest }) => rest);
+}

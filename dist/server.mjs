@@ -132,6 +132,7 @@ function defaultStudioState(defaultWorkspace) {
     themeSurface: "auto",
     themeAccent: "antigravity",
     themeCustomized: false,
+    activeChatTask: null,
     projects: {},
     skillPresets: [...BUILTIN_PRESETS],
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -179,7 +180,12 @@ var StateStore = class {
           maskPngPath: pm?.maskPngPath,
           layerHistory: pm?.layerHistory ?? [],
           thumbnailHookOptions: pm?.thumbnailHookOptions ?? [],
-          copyOptions: pm?.copyOptions ?? []
+          copyOptions: pm?.copyOptions ?? [],
+          ytPublishMode: pm?.ytPublishMode ?? "draft",
+          ytScheduledAt: pm?.ytScheduledAt ?? "",
+          fbPublishMode: pm?.fbPublishMode ?? "draft",
+          fbScheduledAt: pm?.fbScheduledAt ?? "",
+          scheduleTimeZone: pm?.scheduleTimeZone ?? ""
         };
       }
       const themeSurface = raw.themeSurface || "auto";
@@ -195,6 +201,7 @@ var StateStore = class {
         themeSurface,
         themeAccent,
         themeCustomized,
+        activeChatTask: null,
         compareVideoPath: void 0,
         activeTab: raw.activeTab || "watch",
         projects,
@@ -2195,6 +2202,9 @@ async function main() {
           });
           if (proj.pipelineLog.length > 80) proj.pipelineLog = proj.pipelineLog.slice(-80);
         }
+        if (proj.pipelineStatus === "done" || proj.pipelineStatus === "error" || args.progress >= 100) {
+          draft.activeChatTask = null;
+        }
       });
       media.broadcastEvent("pipeline_progress", {
         projectId: args.projectId,
@@ -2235,6 +2245,7 @@ async function main() {
         draft.activeProjectId = args.projectId;
         draft.activeStoryboardPath = args.htmlPath;
         draft.activeTab = "storyboard";
+        draft.activeChatTask = null;
       });
       return makeTextResult(`Loaded storyboard ${args.htmlPath} for project ${args.projectId}.`);
     }
@@ -2303,6 +2314,7 @@ async function main() {
         }
         draft.activeProjectId = args.projectId;
         draft.activeTab = "qc";
+        draft.activeChatTask = null;
       });
       return makeTextResult(
         `QC report loaded for ${args.videoPath} (passed=${args.passed}, anomalies=${args.anomalies?.length ?? 0}).`
@@ -2406,6 +2418,7 @@ async function main() {
         if (hist.length > 25) proj.publishMeta.layerHistory = hist.slice(0, 25);
         draft.activeProjectId = args.projectId;
         if (args.openInStudio !== false) draft.activeTab = "publish";
+        draft.activeChatTask = null;
       });
       return makeTextResult(`Registered layered asset ${cleanRel} for ${args.projectId}.`);
     }
@@ -2426,6 +2439,11 @@ async function main() {
         description: z.string().optional(),
         chapters: z.string().optional(),
         fbCaption: z.string().optional(),
+        ytPublishMode: z.enum(["draft", "schedule"]).optional(),
+        ytScheduledAt: z.string().optional(),
+        fbPublishMode: z.enum(["draft", "schedule"]).optional(),
+        fbScheduledAt: z.string().optional(),
+        scheduleTimeZone: z.string().optional(),
         thumbnailHookOptions: z.array(z.string()).optional(),
         copyOptions: z.array(
           z.object({
@@ -2477,10 +2495,16 @@ async function main() {
           if (nextChapters !== void 0) proj.publishMeta.chapters = nextChapters;
           if (nextFb !== void 0) proj.publishMeta.fbCaption = nextFb;
         }
+        if (args.ytPublishMode !== void 0) proj.publishMeta.ytPublishMode = args.ytPublishMode;
+        if (args.ytScheduledAt !== void 0) proj.publishMeta.ytScheduledAt = args.ytScheduledAt;
+        if (args.fbPublishMode !== void 0) proj.publishMeta.fbPublishMode = args.fbPublishMode;
+        if (args.fbScheduledAt !== void 0) proj.publishMeta.fbScheduledAt = args.fbScheduledAt;
+        if (args.scheduleTimeZone !== void 0) proj.publishMeta.scheduleTimeZone = args.scheduleTimeZone;
         if (args.openInStudio === true) {
           draft.activeProjectId = args.projectId;
           draft.activeTab = "publish";
         }
+        draft.activeChatTask = null;
         resultMeta = { ...proj.publishMeta };
       });
       return makeTextResult(
@@ -2517,11 +2541,27 @@ async function main() {
             count++;
           }
         }
+        draft.activeChatTask = null;
       });
       return makeTextResult(`Marked ${count} annotation(s) resolved on ${args.projectId}.`);
     }
   );
   const appMeta = { ui: { resourceUri: APP_URI, visibility: ["app"] } };
+  registerAppTool(
+    server,
+    "app_set_chat_task",
+    {
+      description: "Track or clear an active same-chat agent task to prevent overlapping triggers.",
+      inputSchema: { label: z.string().nullable() },
+      _meta: appMeta
+    },
+    async (args) => {
+      const state = store.update((draft) => {
+        draft.activeChatTask = args.label ? { label: args.label, startedAt: (/* @__PURE__ */ new Date()).toISOString() } : null;
+      });
+      return makeTextResult("ok", { state });
+    }
+  );
   registerAppTool(
     server,
     "app_get_bootstrap",
@@ -2660,6 +2700,11 @@ async function main() {
           speakerRefPath: z.string().optional(),
           brollRefPath: z.string().optional(),
           selectedThumbnailPath: z.string().optional(),
+          ytPublishMode: z.enum(["draft", "schedule"]).optional(),
+          ytScheduledAt: z.string().optional(),
+          fbPublishMode: z.enum(["draft", "schedule"]).optional(),
+          fbScheduledAt: z.string().optional(),
+          scheduleTimeZone: z.string().optional(),
           thumbnailHookOptions: z.array(z.string()).optional(),
           copyOptions: z.array(
             z.object({

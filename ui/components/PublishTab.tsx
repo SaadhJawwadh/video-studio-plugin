@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Calendar,
   Camera,
   Check,
   Copy,
@@ -21,7 +22,15 @@ import type {
   PublishMeta,
   SkillEntry,
 } from "../types";
-import { buildAgentBrief, dispatchToAgent, fmtTimecode, mediaUrl } from "../utils";
+import {
+  buildAgentBrief,
+  dispatchToAgent,
+  fmtTimecode,
+  getLocalTimeZone,
+  getRecommendedPublishSlots,
+  mediaUrl,
+  offsetLocalDateTime,
+} from "../utils";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import { LayerStudio } from "./LayerStudio";
 
@@ -36,6 +45,9 @@ interface PublishTabProps {
   skills: SkillEntry[];
   executionMode: ExecutionMode;
   modelProfile: ModelProfile;
+  sameThreadBusy?: boolean;
+  activeChatTaskLabel?: string;
+  onStartSameThreadTask?: (label: string) => Promise<void>;
   onCaptureFrame: (role: "speaker" | "broll", timeSec: number, videoPath: string) => Promise<void>;
   onSavePublishMeta: (meta: Partial<PublishMeta>) => Promise<void>;
   onCreateEditableSvg: (sourceRel?: string) => Promise<string | null>;
@@ -56,6 +68,9 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   skills,
   executionMode,
   modelProfile,
+  sameThreadBusy = false,
+  activeChatTaskLabel,
+  onStartSameThreadTask,
   onCaptureFrame,
   onSavePublishMeta,
   onCreateEditableSvg,
@@ -69,11 +84,21 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const [coverMask, setCoverMask] = useState<"none" | "ig34" | "ig45">("ig34");
   const [capturing, setCapturing] = useState(false);
   const [useHydraGen, setUseHydraGen] = useState(true);
-  const [runInSideChat, setRunInSideChat] = useState(true);
+  const [runInSideChat, setRunInSideChat] = useState(false);
   const [enableYouTube, setEnableYouTube] = useState(true);
   const [enableFacebook, setEnableFacebook] = useState(true);
   const [dropHover, setDropHover] = useState<"speaker" | "broll" | "thumbnail" | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const dispatchingRef = useRef(false);
+
+  const localTz = useMemo(() => getLocalTimeZone(), []);
+  const ytSlots = useMemo(() => getRecommendedPublishSlots("youtube"), []);
+  const fbSlots = useMemo(() => getRecommendedPublishSlots("facebook"), []);
+
+  const sameChatLocked = !runInSideChat && sameThreadBusy;
+  const lockHint = sameThreadBusy
+    ? `Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat, or switch to New side chat`
+    : undefined;
 
   useEffect(() => {
     setMeta(project.publishMeta);
@@ -89,6 +114,24 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const speakerRefUrl = mediaUrl(mediaBaseUrl, mediaToken, project.publishMeta.speakerRefPath);
   const brollRefUrl = mediaUrl(mediaBaseUrl, mediaToken, project.publishMeta.brollRefPath);
   const thumbUrl = mediaUrl(mediaBaseUrl, mediaToken, thumbPath);
+
+  const guardedDispatch = async (label: string, brief: string, useSideChat: boolean) => {
+    if (!useSideChat && (sameThreadBusy || dispatchingRef.current)) {
+      onNotice(
+        `Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat, or switch to New side chat.`,
+      );
+      return;
+    }
+    dispatchingRef.current = true;
+    try {
+      const res = await dispatchToAgent(app, brief, { newConversation: useSideChat, onNotice });
+      if (res.sent && !useSideChat) {
+        await onStartSameThreadTask?.(label);
+      }
+    } finally {
+      dispatchingRef.current = false;
+    }
+  };
 
   const handleHydraGenSuggest = async (scope: "hooks" | "all") => {
     const effectiveProfile: ModelProfile = useHydraGen ? "fast" : modelProfile;
@@ -125,7 +168,11 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       effectiveProfile,
       instruction,
     );
-    await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
+    await guardedDispatch(
+      scope === "hooks" ? "HydraGen thumbnail hooks" : "HydraGen copy & options",
+      brief,
+      runInSideChat,
+    );
   };
 
   const applyCopyOption = async (opt: PublishCopyOption) => {
@@ -165,7 +212,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
         `Delegate raster generation to the image-generator subagent (or Nano Banana 3 --task svg_layering) at export/thumbnails/${project.id}_layered.svg and call register_layered_asset so the result loads live in Video Studio.`,
       ].join("\n"),
     );
-    await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
+    await guardedDispatch("Generate thumbnail", brief, runInSideChat);
   };
 
   const uploadDroppedImage = async (
@@ -212,8 +259,21 @@ export const PublishTab: React.FC<PublishTabProps> = ({
     }
   };
 
+  const tzName = meta.scheduleTimeZone || localTz;
+  const ytMode = meta.ytPublishMode || "draft";
+  const fbMode = meta.fbPublishMode || "draft";
+
   const handleStageYouTube = async () => {
-    await onSavePublishMeta(meta);
+    if (sameThreadBusy || dispatchingRef.current) {
+      onNotice(`Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat before triggering another upload.`);
+      return;
+    }
+    const payload: PublishMeta = { ...meta, scheduleTimeZone: tzName };
+    await onSavePublishMeta(payload);
+    const schedLine =
+      ytMode === "schedule" && payload.ytScheduledAt
+        ? `Publish Mode: SCHEDULE for ${payload.ytScheduledAt} (${tzName}) — set exact date & time in YouTube Studio's Schedule tab and verify before confirming.`
+        : `Publish Mode: Save as ${payload.visibility} draft | Audience: ${payload.audience}`;
     const brief = buildAgentBrief(
       workspaceRoot,
       project,
@@ -221,19 +281,32 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       executionMode,
       modelProfile,
       [
-        `Task: Stage YouTube Shorts upload ONLY for "${project.id}" (do NOT open or touch Facebook Reels).`,
+        `Task: ${ytMode === "schedule" ? "Schedule" : "Stage"} YouTube Shorts upload ONLY for "${project.id}" (do NOT open or touch Facebook Reels).`,
         `Master Video: ${masterPath}`,
         `Thumbnail: ${thumbPath || "latest in export/thumbnails/"}`,
-        `Title: ${meta.title || project.title}`,
-        `Visibility: ${meta.visibility} | Audience: ${meta.audience}`,
+        `Title: ${payload.title || project.title}`,
+        schedLine,
         `Enforce YouTube guardrails: replace >/< with →, respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}).`,
       ].join("\n"),
     );
-    await dispatchToAgent(app, brief, { onNotice });
+    await guardedDispatch(
+      ytMode === "schedule" ? "Schedule YouTube upload" : "Stage YouTube upload",
+      brief,
+      false,
+    );
   };
 
   const handleStageFacebook = async () => {
-    await onSavePublishMeta(meta);
+    if (sameThreadBusy || dispatchingRef.current) {
+      onNotice(`Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat before triggering another upload.`);
+      return;
+    }
+    const payload: PublishMeta = { ...meta, scheduleTimeZone: tzName };
+    await onSavePublishMeta(payload);
+    const schedLine =
+      fbMode === "schedule" && payload.fbScheduledAt
+        ? `Publish Mode: SCHEDULE for ${payload.fbScheduledAt} (${tzName}) — select Schedule in Facebook Reels, set exact date & time, and verify before confirming.`
+        : `Publish Mode: Stage draft / publish manually`;
     const brief = buildAgentBrief(
       workspaceRoot,
       project,
@@ -241,18 +314,36 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       executionMode,
       modelProfile,
       [
-        `Task: Stage Facebook Reels upload ONLY for "${project.id}" (do NOT open or touch YouTube Studio).`,
+        `Task: ${fbMode === "schedule" ? "Schedule" : "Stage"} Facebook Reels upload ONLY for "${project.id}" (do NOT open or touch YouTube Studio).`,
         `Master Video: ${masterPath}`,
         `Cover / Thumbnail: ${thumbPath || "latest in export/thumbnails/"}`,
-        `Caption: ${meta.fbCaption || meta.title || project.title}`,
+        `Caption: ${payload.fbCaption || payload.title || project.title}`,
+        schedLine,
         `Never reload an already-open facebook.com/reels/create tab, and respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}).`,
       ].join("\n"),
     );
-    await dispatchToAgent(app, brief, { onNotice });
+    await guardedDispatch(
+      fbMode === "schedule" ? "Schedule Facebook Reels" : "Stage Facebook Reels",
+      brief,
+      false,
+    );
   };
 
   const handleStageBoth = async () => {
-    await onSavePublishMeta(meta);
+    if (sameThreadBusy || dispatchingRef.current) {
+      onNotice(`Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat before triggering another upload.`);
+      return;
+    }
+    const payload: PublishMeta = { ...meta, scheduleTimeZone: tzName };
+    await onSavePublishMeta(payload);
+    const ytLine =
+      ytMode === "schedule" && payload.ytScheduledAt
+        ? `YouTube Shorts: SCHEDULE for ${payload.ytScheduledAt} (${tzName}) | Title: ${payload.title || project.title}`
+        : `YouTube Shorts: ${payload.visibility} draft | Audience: ${payload.audience} | Title: ${payload.title || project.title}`;
+    const fbLine =
+      fbMode === "schedule" && payload.fbScheduledAt
+        ? `Facebook Reels: SCHEDULE for ${payload.fbScheduledAt} (${tzName}) | Caption: ${payload.fbCaption || payload.title || project.title}`
+        : `Facebook Reels: Stage draft | Caption: ${payload.fbCaption || payload.title || project.title}`;
     const brief = buildAgentBrief(
       workspaceRoot,
       project,
@@ -260,15 +351,16 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       executionMode,
       modelProfile,
       [
-        `Task: Stage BOTH YouTube Studio Shorts & Facebook Reels uploads for "${project.id}".`,
+        `Task: Stage/Schedule BOTH YouTube Shorts & Facebook Reels uploads sequentially for "${project.id}".`,
+        `Complete and verify YouTube Shorts first, then proceed to Facebook Reels — do not overlap both browser sessions simultaneously.`,
         `Master Video: ${masterPath}`,
         `Thumbnail: ${thumbPath || "latest in export/thumbnails/"}`,
-        `YouTube Visibility: ${meta.visibility} | Audience: ${meta.audience} | Title: ${meta.title || project.title}`,
-        `Facebook Caption: ${meta.fbCaption || meta.title || project.title}`,
+        ytLine,
+        fbLine,
         `Enforce YouTube guardrails: replace >/< with →, respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}), and never reload an already-open facebook.com/reels/create tab.`,
       ].join("\n"),
     );
-    await dispatchToAgent(app, brief, { onNotice });
+    await guardedDispatch("Stage/Schedule YouTube & Facebook", brief, false);
   };
 
   return (
@@ -289,18 +381,24 @@ export const PublishTab: React.FC<PublishTabProps> = ({
           </button>
         </div>
 
-        <label
-          className="row muted"
-          style={{ cursor: "pointer" }}
-          title="Run thumbnail, layer SVG, and caption/copy generation in an isolated background side chat so your main editing chat stays clean"
-        >
-          <input
-            type="checkbox"
-            checked={runInSideChat}
-            onChange={(e) => setRunInSideChat(e.target.checked)}
-          />
-          Run in side chat
-        </label>
+        <div className="segmented" aria-label="Chat thread mode">
+          <button
+            type="button"
+            className={`seg-btn ${!runInSideChat ? "active" : ""}`}
+            onClick={() => setRunInSideChat(false)}
+            title="Share the active chat thread (runs one task at a time to prevent overlaps)"
+          >
+            Same chat
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${runInSideChat ? "active" : ""}`}
+            onClick={() => setRunInSideChat(true)}
+            title="Start a separate background side chat for thumbnails and copy"
+          >
+            New side chat
+          </button>
+        </div>
       </div>
 
       {subMode === "layers" ? (
@@ -314,6 +412,8 @@ export const PublishTab: React.FC<PublishTabProps> = ({
           executionMode={executionMode}
           modelProfile={modelProfile}
           runInSideChat={runInSideChat}
+          sameThreadBusy={sameThreadBusy}
+          onStartSameThreadTask={onStartSameThreadTask}
           onCreateEditableSvg={onCreateEditableSvg}
           onUpdateLayerMeta={onUpdateLayerMeta}
           onRefreshBootstrap={onRefreshBootstrap}
@@ -437,12 +537,18 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                   />
                   <button
                     className="btn btn-sm btn-tonal"
+                    disabled={sameChatLocked}
                     onClick={() => handleHydraGenSuggest("hooks")}
-                    title="Generate 4–5 clickable thumbnail hook options using HydraGen (Flash)"
+                    title={lockHint || "Generate 4–5 clickable thumbnail hook options using HydraGen (Flash)"}
                   >
                     <Zap size={12} /> HydraGen hooks
                   </button>
-                  <button className="btn btn-primary" onClick={handleGenerateThumb}>
+                  <button
+                    className="btn btn-primary"
+                    disabled={sameChatLocked}
+                    onClick={handleGenerateThumb}
+                    title={lockHint}
+                  >
                     <Sparkles size={13} /> Generate thumbnail
                   </button>
                 </div>
@@ -615,7 +721,9 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                 </label>
                 <button
                   className="btn btn-sm btn-tonal"
+                  disabled={sameChatLocked}
                   onClick={() => handleHydraGenSuggest("all")}
+                  title={lockHint}
                 >
                   <Zap size={12} /> {useHydraGen ? "HydraGen: Suggest & fill" : "Suggest & fill"}
                 </button>
@@ -699,9 +807,11 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                     <button
                       type="button"
                       className="btn btn-sm btn-tonal"
+                      disabled={sameThreadBusy}
                       onClick={handleStageYouTube}
+                      title={lockHint}
                     >
-                      Stage YouTube upload
+                      {ytMode === "schedule" ? "Schedule YouTube upload" : "Stage YouTube upload"}
                     </button>
                   ) : (
                     <span className="muted">Optional · Skipped</span>
@@ -787,41 +897,111 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                       )}
                     </div>
 
-                    <div className="row">
-                      <label className="row">
-                        <span className="field-label">Visibility</span>
-                        <select
-                          className="select select-compact"
-                          value={meta.visibility}
-                          onChange={(e) =>
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <div className="segmented" aria-label="YouTube publish timing">
+                        <button
+                          type="button"
+                          className={`seg-btn ${ytMode === "draft" ? "active" : ""}`}
+                          onClick={() => setMeta({ ...meta, ytPublishMode: "draft" })}
+                        >
+                          Draft
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn ${ytMode === "schedule" ? "active" : ""}`}
+                          onClick={() =>
                             setMeta({
                               ...meta,
-                              visibility: e.target.value as PublishMeta["visibility"],
+                              ytPublishMode: "schedule",
+                              ytScheduledAt: meta.ytScheduledAt || ytSlots[0]?.value || "",
+                              scheduleTimeZone: tzName,
                             })
                           }
                         >
-                          <option value="Private">Private (default safe)</option>
-                          <option value="Unlisted">Unlisted</option>
-                          <option value="Public">Public</option>
-                        </select>
-                      </label>
-                      <label className="row">
-                        <span className="field-label">Audience</span>
-                        <select
-                          className="select select-compact"
-                          value={meta.audience}
-                          onChange={(e) =>
-                            setMeta({
-                              ...meta,
-                              audience: e.target.value as PublishMeta["audience"],
-                            })
-                          }
-                        >
-                          <option value="Not made for kids">Not made for kids</option>
-                          <option value="Made for kids">Made for kids</option>
-                        </select>
-                      </label>
+                          <Calendar size={11} /> Schedule
+                        </button>
+                      </div>
+
+                      <div className="row">
+                        {ytMode === "draft" && (
+                          <label className="row">
+                            <span className="field-label">Visibility</span>
+                            <select
+                              className="select select-compact"
+                              value={meta.visibility}
+                              onChange={(e) =>
+                                setMeta({
+                                  ...meta,
+                                  visibility: e.target.value as PublishMeta["visibility"],
+                                })
+                              }
+                            >
+                              <option value="Private">Private (default safe)</option>
+                              <option value="Unlisted">Unlisted</option>
+                              <option value="Public">Public</option>
+                            </select>
+                          </label>
+                        )}
+                        <label className="row">
+                          <span className="field-label">Audience</span>
+                          <select
+                            className="select select-compact"
+                            value={meta.audience}
+                            onChange={(e) =>
+                              setMeta({
+                                ...meta,
+                                audience: e.target.value as PublishMeta["audience"],
+                              })
+                            }
+                          >
+                            <option value="Not made for kids">Not made for kids</option>
+                            <option value="Made for kids">Made for kids</option>
+                          </select>
+                        </label>
+                      </div>
                     </div>
+
+                    {ytMode === "schedule" && (
+                      <div className="stack-sm">
+                        <div className="row">
+                          <input
+                            type="datetime-local"
+                            className="input select-compact num"
+                            aria-label="YouTube scheduled date and time"
+                            value={meta.ytScheduledAt || ""}
+                            onChange={(e) =>
+                              setMeta({
+                                ...meta,
+                                ytPublishMode: "schedule",
+                                ytScheduledAt: e.target.value,
+                                scheduleTimeZone: tzName,
+                              })
+                            }
+                          />
+                          <span className="muted">{tzName}</span>
+                        </div>
+                        <div className="option-chip-row" aria-label="YouTube suggested times">
+                          {ytSlots.map((slot) => (
+                            <button
+                              key={slot.id}
+                              type="button"
+                              className={`option-chip ${meta.ytScheduledAt === slot.value ? "active" : ""}`}
+                              title={slot.reason}
+                              onClick={() =>
+                                setMeta({
+                                  ...meta,
+                                  ytPublishMode: "schedule",
+                                  ytScheduledAt: slot.value,
+                                  scheduleTimeZone: tzName,
+                                })
+                              }
+                            >
+                              {slot.label} ({slot.reason})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -841,9 +1021,11 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                     <button
                       type="button"
                       className="btn btn-sm btn-tonal"
+                      disabled={sameThreadBusy}
                       onClick={handleStageFacebook}
+                      title={lockHint}
                     >
-                      Stage Facebook Reels
+                      {fbMode === "schedule" ? "Schedule Facebook Reels" : "Stage Facebook Reels"}
                     </button>
                   ) : (
                     <span className="muted">Optional · Skipped</span>
@@ -851,36 +1033,136 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                 </div>
 
                 {enableFacebook && (
-                  <div className="field-group" style={{ flex: 1 }}>
-                    <div className="field-header">
-                      <label className="field-label" htmlFor="fb-caption-input">
-                        Facebook Reels caption &amp; hashtags
-                      </label>
-                      <div className="row" style={{ gap: 6 }}>
-                        <span className="muted num">{meta.fbCaption.length} chars</span>
-                        {meta.fbCaption && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            style={{ padding: "2px 6px" }}
-                            onClick={() => copyField("Facebook Reels caption", meta.fbCaption)}
-                            title="Copy caption"
-                          >
-                            <Copy size={11} /> Copy
-                          </button>
-                        )}
+                  <>
+                    <div className="field-group" style={{ flex: 1 }}>
+                      <div className="field-header">
+                        <label className="field-label" htmlFor="fb-caption-input">
+                          Facebook Reels caption &amp; hashtags
+                        </label>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span className="muted num">{meta.fbCaption.length} chars</span>
+                          {meta.fbCaption && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              style={{ padding: "2px 6px" }}
+                              onClick={() => copyField("Facebook Reels caption", meta.fbCaption)}
+                              title="Copy caption"
+                            >
+                              <Copy size={11} /> Copy
+                            </button>
+                          )}
+                        </div>
                       </div>
+                      <textarea
+                        id="fb-caption-input"
+                        className="textarea"
+                        rows={6}
+                        style={{ flex: 1, minHeight: 132 }}
+                        placeholder="Engaging Reels hook + #hashtags"
+                        value={meta.fbCaption}
+                        onChange={(e) => setMeta({ ...meta, fbCaption: e.target.value })}
+                      />
                     </div>
-                    <textarea
-                      id="fb-caption-input"
-                      className="textarea"
-                      rows={8}
-                      style={{ flex: 1, minHeight: 168 }}
-                      placeholder="Engaging Reels hook + #hashtags"
-                      value={meta.fbCaption}
-                      onChange={(e) => setMeta({ ...meta, fbCaption: e.target.value })}
-                    />
-                  </div>
+
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <div className="segmented" aria-label="Facebook publish timing">
+                        <button
+                          type="button"
+                          className={`seg-btn ${fbMode === "draft" ? "active" : ""}`}
+                          onClick={() => setMeta({ ...meta, fbPublishMode: "draft" })}
+                        >
+                          Draft / Now
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn ${fbMode === "schedule" ? "active" : ""}`}
+                          onClick={() =>
+                            setMeta({
+                              ...meta,
+                              fbPublishMode: "schedule",
+                              fbScheduledAt: meta.fbScheduledAt || fbSlots[0]?.value || "",
+                              scheduleTimeZone: tzName,
+                            })
+                          }
+                        >
+                          <Calendar size={11} /> Schedule
+                        </button>
+                      </div>
+                      {fbMode === "schedule" && <span className="muted">{tzName}</span>}
+                    </div>
+
+                    {fbMode === "schedule" && (
+                      <div className="stack-sm">
+                        <input
+                          type="datetime-local"
+                          className="input select-compact num"
+                          aria-label="Facebook scheduled date and time"
+                          value={meta.fbScheduledAt || ""}
+                          onChange={(e) =>
+                            setMeta({
+                              ...meta,
+                              fbPublishMode: "schedule",
+                              fbScheduledAt: e.target.value,
+                              scheduleTimeZone: tzName,
+                            })
+                          }
+                        />
+                        <div className="option-chip-row" aria-label="Facebook suggested times">
+                          {fbSlots.map((slot) => (
+                            <button
+                              key={slot.id}
+                              type="button"
+                              className={`option-chip ${meta.fbScheduledAt === slot.value ? "active" : ""}`}
+                              title={slot.reason}
+                              onClick={() =>
+                                setMeta({
+                                  ...meta,
+                                  fbPublishMode: "schedule",
+                                  fbScheduledAt: slot.value,
+                                  scheduleTimeZone: tzName,
+                                })
+                              }
+                            >
+                              {slot.label} ({slot.reason})
+                            </button>
+                          ))}
+                          {meta.ytScheduledAt && (
+                            <>
+                              <button
+                                type="button"
+                                className={`option-chip ${meta.fbScheduledAt === meta.ytScheduledAt ? "active" : ""}`}
+                                onClick={() =>
+                                  setMeta({
+                                    ...meta,
+                                    fbPublishMode: "schedule",
+                                    fbScheduledAt: meta.ytScheduledAt,
+                                    scheduleTimeZone: tzName,
+                                  })
+                                }
+                              >
+                                Match YT
+                              </button>
+                              <button
+                                type="button"
+                                className={`option-chip ${meta.fbScheduledAt === offsetLocalDateTime(meta.ytScheduledAt, 1) ? "active" : ""}`}
+                                onClick={() =>
+                                  setMeta({
+                                    ...meta,
+                                    fbPublishMode: "schedule",
+                                    fbScheduledAt: offsetLocalDateTime(meta.ytScheduledAt!, 1),
+                                    scheduleTimeZone: tzName,
+                                  })
+                                }
+                              >
+                                YT +1h
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -900,16 +1182,31 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                   <Save size={12} /> Save draft
                 </button>
                 {enableYouTube && enableFacebook ? (
-                  <button className="btn btn-primary" onClick={handleStageBoth}>
-                    Stage both
+                  <button
+                    className="btn btn-primary"
+                    disabled={sameThreadBusy}
+                    onClick={handleStageBoth}
+                    title={lockHint}
+                  >
+                    {ytMode === "schedule" || fbMode === "schedule" ? "Schedule / stage both" : "Stage both"}
                   </button>
                 ) : enableYouTube ? (
-                  <button className="btn btn-primary" onClick={handleStageYouTube}>
-                    Stage YouTube upload
+                  <button
+                    className="btn btn-primary"
+                    disabled={sameThreadBusy}
+                    onClick={handleStageYouTube}
+                    title={lockHint}
+                  >
+                    {ytMode === "schedule" ? "Schedule YouTube upload" : "Stage YouTube upload"}
                   </button>
                 ) : enableFacebook ? (
-                  <button className="btn btn-primary" onClick={handleStageFacebook}>
-                    Stage Facebook Reels
+                  <button
+                    className="btn btn-primary"
+                    disabled={sameThreadBusy}
+                    onClick={handleStageFacebook}
+                    title={lockHint}
+                  >
+                    {fbMode === "schedule" ? "Schedule Facebook Reels" : "Stage Facebook Reels"}
                   </button>
                 ) : null}
               </div>

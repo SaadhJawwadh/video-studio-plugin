@@ -48,6 +48,8 @@ interface LayerStudioProps {
   executionMode: ExecutionMode;
   modelProfile: ModelProfile;
   runInSideChat?: boolean;
+  sameThreadBusy?: boolean;
+  onStartSameThreadTask?: (label: string) => Promise<void>;
   onCreateEditableSvg: (sourceRel?: string) => Promise<string | null>;
   onUpdateLayerMeta: (patch: { layeredSvgPath?: string; lastInteractionId?: string; maskPngPath?: string }) => Promise<void>;
   onRefreshBootstrap: () => Promise<void>;
@@ -148,7 +150,9 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
   skills,
   executionMode,
   modelProfile,
-  runInSideChat = true,
+  runInSideChat = false,
+  sameThreadBusy = false,
+  onStartSameThreadTask,
   onCreateEditableSvg,
   onUpdateLayerMeta,
   onRefreshBootstrap,
@@ -443,7 +447,14 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
         `Call register_layered_asset(projectId="${project.id}", assetPath=..., interactionId=...) once finished so it loads live in Video Studio.`,
       ].join("\n"),
     );
-    await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
+    if (!runInSideChat && sameThreadBusy) {
+      onNotice("Wait for the current chat task to finish, or switch to New side chat.");
+      return;
+    }
+    const res = await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
+    if (res.sent && !runInSideChat) {
+      await onStartSameThreadTask?.("Nano Banana 3 layer action");
+    }
   };
 
   return (
@@ -693,7 +704,11 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
               ) : (
                 <span className="muted">Switch to Paint mask to target regions</span>
               )}
-              <button className="btn btn-sm btn-primary" onClick={handleRunNanoBanana}>
+              <button
+                className="btn btn-sm btn-primary"
+                disabled={!runInSideChat && sameThreadBusy}
+                onClick={handleRunNanoBanana}
+              >
                 Run Nano Banana 3
               </button>
             </div>

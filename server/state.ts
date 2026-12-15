@@ -120,6 +120,7 @@ export function defaultStudioState(defaultWorkspace: string): StudioState {
     themeSurface: "auto",
     themeAccent: "antigravity",
     themeCustomized: false,
+    activeChatTask: null,
     projects: {},
     skillPresets: [...BUILTIN_PRESETS],
     updatedAt: new Date().toISOString(),
@@ -171,6 +172,11 @@ export class StateStore {
           layerHistory: pm?.layerHistory ?? [],
           thumbnailHookOptions: pm?.thumbnailHookOptions ?? [],
           copyOptions: pm?.copyOptions ?? [],
+          ytPublishMode: pm?.ytPublishMode ?? "draft",
+          ytScheduledAt: pm?.ytScheduledAt ?? "",
+          fbPublishMode: pm?.fbPublishMode ?? "draft",
+          fbScheduledAt: pm?.fbScheduledAt ?? "",
+          scheduleTimeZone: pm?.scheduleTimeZone ?? "",
         };
       }
       const themeSurface = (raw.themeSurface as ThemeSurface) || "auto";
@@ -189,6 +195,7 @@ export class StateStore {
         themeSurface,
         themeAccent,
         themeCustomized,
+        activeChatTask: null,
         compareVideoPath: undefined,
         activeTab: (raw.activeTab as StudioTabId) || "watch",
         projects,

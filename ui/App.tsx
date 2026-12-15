@@ -216,6 +216,19 @@ export default function App() {
 
   const project: ProjectRecord | undefined = studioState.projects[studioState.activeProjectId];
   const openNotesCount = project ? project.annotations.filter((a) => !a.resolved).length : 0;
+  const sameThreadBusy = Boolean(studioState.activeChatTask);
+
+  const handleStartChatTask = async (label: string) => {
+    setStudioState((prev) =>
+      prev ? { ...prev, activeChatTask: { label, startedAt: new Date().toISOString() } } : prev,
+    );
+    await callToolAndSync("app_set_chat_task", { label });
+  };
+
+  const handleClearChatTask = async () => {
+    setStudioState((prev) => (prev ? { ...prev, activeChatTask: null } : prev));
+    await callToolAndSync("app_set_chat_task", { label: null });
+  };
   const resolvedTheme =
     studioState.themeSurface === "auto" ? hostTheme : studioState.themeSurface;
 
@@ -349,6 +362,17 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {studioState.activeChatTask && (
+        <div className="toast-bar" role="status">
+          <span>
+            Running in this chat: <strong>{studioState.activeChatTask.label}</strong> · Same-thread actions paused until complete
+          </span>
+          <button className="btn btn-sm" onClick={handleClearChatTask}>
+            Mark done
+          </button>
+        </div>
+      )}
 
       {notice && (
         <div className="toast-bar">
@@ -709,6 +733,9 @@ export default function App() {
             skills={skills}
             executionMode={studioState.executionMode}
             modelProfile={studioState.modelProfile}
+            sameThreadBusy={sameThreadBusy}
+            activeChatTaskLabel={studioState.activeChatTask?.label}
+            onStartSameThreadTask={handleStartChatTask}
             onCaptureFrame={async (role, timeSec, videoPath) => {
               if (!mediaBaseUrl) return;
               const resp = await fetch(

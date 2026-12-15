@@ -184,6 +184,11 @@ export interface PublishMeta {
   layerHistory?: LayerVersionEntry[];
   thumbnailHookOptions?: string[];
   copyOptions?: PublishCopyOption[];
+  ytPublishMode?: "draft" | "schedule";
+  ytScheduledAt?: string;
+  fbPublishMode?: "draft" | "schedule";
+  fbScheduledAt?: string;
+  scheduleTimeZone?: string;
 }
 
 export interface SkillEntry {
@@ -277,6 +282,11 @@ export interface ProjectRecord {
   probes: Record<string, MediaProbeInfo>;
 }
 
+export interface ActiveChatTask {
+  label: string;
+  startedAt: string;
+}
+
 export interface StudioState {
   version: number;
   activeWorkspace: string;
@@ -291,6 +301,7 @@ export interface StudioState {
   themeSurface: ThemeSurface;
   themeAccent: ThemeAccent;
   themeCustomized?: boolean;
+  activeChatTask?: ActiveChatTask | null;
   projects: Record<string, ProjectRecord>;
   skillPresets: SkillPreset[];
   updatedAt: string;
