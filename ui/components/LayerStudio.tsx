@@ -19,6 +19,7 @@ import type {
   ProjectRecord,
   SkillEntry,
 } from "../types";
+import { forHost, isClaudeHost } from "../host";
 import { buildAgentBrief, dispatchToAgent } from "../utils";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 
@@ -433,6 +434,14 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
       mask_edit: `Apply mask-targeted layer edit on ${baseImg || activeSvgPath} using edit mask "${maskPath || `scratch/${project.id}_build/layers/edit_mask.png`}" (--mask) and prompt: "${userPrompt}".`,
     };
 
+    const claudeActionDetails: Record<NanoLayerAction, string> = {
+      svg_layering: `Build a 1080x1920 layered SVG with separate background, foreground and live editable <text> groups. Use ${baseImg || "a real frame from the video"} as the image. Save to export/thumbnails/${project.id}_layered.svg.`,
+      decompose: `Rebuild ${baseImg || "the current thumbnail"} as a 1080x1920 layered SVG at export/thumbnails/${project.id}_layered.svg: image background, vector shapes, and live <text> retyped from the picture.`,
+      transparent_cutout: `Cut the subject out of ${baseImg || "the current thumbnail"} onto a transparent background, saved as scratch/${project.id}_build/layers/${project.id}_cutout.png. Use a background-removal tool that is already installed. If there is none, tell me the options (including Canva, which uploads the image) before doing anything.`,
+      conversational_edit: `Edit ${activeSvgPath || "the current layered SVG"} in place, keeping its layer groups, following the prompt below.`,
+      mask_edit: `Edit only the part of ${activeSvgPath || "the current layered SVG"} under the painted area of "${maskPath || `scratch/${project.id}_build/layers/edit_mask.png`}" (view the mask first), following the prompt below. Leave everything else unchanged.`,
+    };
+
     const brief = buildAgentBrief(
       workspaceRoot,
       project,
@@ -440,20 +449,27 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
       executionMode,
       modelProfile,
       [
-        `Task: Nano Banana 3 Layer & SVG Studio action (${nanoAction}) for project "${project.id}".`,
-        actionDetails[nanoAction],
+        `Task: ${isClaudeHost() ? "" : "Nano Banana 3 "}Layer & SVG Studio action (${nanoAction}) for project "${project.id}".`,
+        (isClaudeHost() ? claudeActionDetails : actionDetails)[nanoAction],
         `Prompt: ${userPrompt}`,
-        `Note: If local gemini-api CLI lacks --task/--mask/--background flags, pass raw JSON via --body, call Gemini API directly, or use Canva separate-image-layers / SVG synthesis as fallback.`,
-        `Call register_layered_asset(projectId="${project.id}", assetPath=..., interactionId=...) once finished so it loads live in Video Studio.`,
+        ...forHost({
+          claude: [
+            `Follow the video-thumbnail-designer steps, then call register_layered_asset(projectId="${project.id}", assetPath=...) so it loads live in Video Studio.`,
+          ],
+          antigravity: [
+            `Note: If local gemini-api CLI lacks --task/--mask/--background flags, pass raw JSON via --body, call Gemini API directly, or use Canva separate-image-layers / SVG synthesis as fallback.`,
+            `Call register_layered_asset(projectId="${project.id}", assetPath=..., interactionId=...) once finished so it loads live in Video Studio.`,
+          ],
+        }),
       ].join("\n"),
     );
     if (!runInSideChat && sameThreadBusy) {
-      onNotice("Wait for the current chat task to finish, or switch to New side chat.");
+      onNotice(`Wait for the current chat task to finish${isClaudeHost() ? "." : ", or switch to New side chat."}`);
       return;
     }
     const res = await dispatchToAgent(app, brief, { newConversation: runInSideChat, onNotice });
     if (res.sent && !runInSideChat) {
-      await onStartSameThreadTask?.("Nano Banana 3 layer action");
+      await onStartSameThreadTask?.(isClaudeHost() ? "Layer action" : "Nano Banana 3 layer action");
     }
   };
 
@@ -565,7 +581,7 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
               />
             ) : (
               <div className="body-muted" style={{ padding: 28, textAlign: "center", marginTop: 140 }}>
-                Click <strong>New editable SVG</strong> above to create a multi-layer 1080×1920 SVG from your thumbnail or generate one via Nano Banana 3.
+                Click <strong>New editable SVG</strong> above to create a multi-layer 1080×1920 SVG from your thumbnail or generate one with {forHost({ claude: "Claude", antigravity: "Nano Banana 3" })}.
               </div>
             )}
 
@@ -665,7 +681,8 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
           <section className="surface-block stack-md">
             <div className="section-header" style={{ marginBottom: 0 }}>
               <h3 className="section-heading">
-                <Sparkles size={14} color="var(--vs-accent-text)" /> Nano Banana 3 layer engine
+                <Sparkles size={14} color="var(--vs-accent-text)" />{" "}
+                {forHost({ claude: "Edit layers with Claude", antigravity: "Nano Banana 3 layer engine" })}
               </h3>
             </div>
 
@@ -674,14 +691,14 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
               value={nanoAction}
               onChange={(e) => setNanoAction(e.target.value as NanoLayerAction)}
             >
-              <option value="svg_layering">Generate layered SVG (--task svg_layering)</option>
+              <option value="svg_layering">Generate layered SVG{isClaudeHost() ? "" : " (--task svg_layering)"}</option>
               <option value="decompose">Decompose thumbnail into editable layers</option>
-              <option value="transparent_cutout">Transparent subject cutout (--background transparent)</option>
-              <option value="conversational_edit">Conversational edit (--previous-interaction-id)</option>
-              <option value="mask_edit">Mask-targeted region edit (--mask)</option>
+              <option value="transparent_cutout">Transparent subject cutout{isClaudeHost() ? "" : " (--background transparent)"}</option>
+              <option value="conversational_edit">{forHost({ claude: "Edit the current SVG", antigravity: "Conversational edit (--previous-interaction-id)" })}</option>
+              <option value="mask_edit">Mask-targeted region edit{isClaudeHost() ? "" : " (--mask)"}</option>
             </select>
 
-            {(nanoAction === "conversational_edit" || interactionId) && (
+            {!isClaudeHost() && (nanoAction === "conversational_edit" || interactionId) && (
               <input
                 className="input path-text"
                 placeholder="Previous interaction ID (v1_...)"
@@ -709,7 +726,7 @@ export const LayerStudio: React.FC<LayerStudioProps> = ({
                 disabled={!runInSideChat && sameThreadBusy}
                 onClick={handleRunNanoBanana}
               >
-                Run Nano Banana 3
+                {forHost({ claude: "Send to Claude", antigravity: "Run Nano Banana 3" })}
               </button>
             </div>
           </section>

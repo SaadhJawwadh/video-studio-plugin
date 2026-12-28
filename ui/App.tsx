@@ -19,6 +19,7 @@ import type {
   SkillEntry,
   SkillPreset,
   SpatialOverlay,
+  StudioHost,
   StudioState,
   StudioTabId,
   ThemeAccent,
@@ -29,6 +30,7 @@ import type {
   WorkspaceCleanupBucketId,
 } from "./types";
 import { VIDEO_MODES, formatBytesClient } from "./utils";
+import { setStudioHost } from "./host";
 import { SkillModelBar } from "./components/SkillModelBar";
 import { IngestTab } from "./components/IngestTab";
 import { WatchTab } from "./components/WatchTab";
@@ -40,6 +42,7 @@ import { WorkspaceResetPanel } from "./components/WorkspaceResetPanel";
 interface BootstrapPayload {
   state: StudioState;
   skills: SkillEntry[];
+  host?: StudioHost;
   workspaceUsage?: WorkspaceBucketUsage[];
   mediaBaseUrl: string;
   mediaToken: string;
@@ -82,6 +85,7 @@ export default function App() {
       if (res.isError) return;
       const sc = res.structuredContent as unknown as BootstrapPayload | undefined;
       if (sc?.state) {
+        setStudioHost(sc.host);
         setStudioState(sc.state);
         if (sc.skills) setSkills(sc.skills);
         if (sc.workspaceUsage) setWorkspaceUsage(sc.workspaceUsage);

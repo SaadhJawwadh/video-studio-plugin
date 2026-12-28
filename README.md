@@ -81,6 +81,31 @@ workspace/
 
 ---
 
+## Using with Claude
+
+```bash
+git clone https://github.com/SaadhJawwadh/video-studio-plugin.git
+cd video-studio-plugin
+npm install
+npm run install:claude -- --workspace ~/VideoStudioWorkspace
+```
+
+This creates the workspace, adds Claude's instructions and subagents to it (`CLAUDE.md`, `.claude/agents/`), and registers the server in the Claude desktop app's settings after backing them up. Existing files are kept. Then quit and reopen Claude, start a **Code** session in the workspace folder, and ask it to "Open Video Studio".
+
+Use the Code tab rather than an ordinary chat: editing needs file and shell access.
+
+What differs from Antigravity:
+
+- **Prompts and model options** use Claude's subagents and models. Skills come from `~/.claude/skills` and `<workspace>/.claude/skills`.
+- **Speech timing** uses a local transcription tool plus measured silence, because Claude cannot hear audio. Install one, such as `whisper`, to use it.
+- **Thumbnails** are layered SVGs built from real video frames, not generated images.
+- **Side chats** are not available, so those switches are hidden.
+- **Storyboard previews** have their files embedded, up to 60 MB, because Claude does not allow framed local addresses. Larger ones open in the browser.
+
+The server picks Claude mode from `VIDEO_STUDIO_HOST=claude`, or from the client's name if that is not set. Everything else keeps the Antigravity behaviour.
+
+---
+
 ## Using with Other MCP Clients
 
 Because Video Studio runs over standard MCP (`stdio`) + MCP Apps (`ui://video-studio/app.html`), any MCP-compatible host can point directly to the built server:

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SkillEntry } from "./types.js";
+import type { SkillEntry, StudioHost } from "./types.js";
 
 function parseFrontmatter(mdText: string): { name?: string; description?: string } {
   if (!mdText.startsWith("---")) return {};
@@ -125,13 +125,18 @@ function scanSkillRoot(
   return out;
 }
 
-export function discoverAllSkills(workspaceRoot: string, includePlugins = true): SkillEntry[] {
+export function discoverAllSkills(
+  workspaceRoot: string,
+  includePlugins = true,
+  host: StudioHost = "antigravity",
+): SkillEntry[] {
   const byId = new Map<string, SkillEntry>();
 
   const workspaceCandidates = [
     path.join(workspaceRoot, "skills"),
     path.join(workspaceRoot, ".agents", "skills"),
     path.join(workspaceRoot, "_agents", "skills"),
+    ...(host === "claude" ? [path.join(workspaceRoot, ".claude", "skills")] : []),
   ];
   for (const dir of workspaceCandidates) {
     for (const s of scanSkillRoot(dir, "workspace")) {
@@ -139,12 +144,16 @@ export function discoverAllSkills(workspaceRoot: string, includePlugins = true):
     }
   }
 
-  const globalSkillsDir = path.join(os.homedir(), ".gemini", "config", "skills");
+  const globalSkillsDir =
+    host === "claude"
+      ? path.join(os.homedir(), ".claude", "skills")
+      : path.join(os.homedir(), ".gemini", "config", "skills");
   for (const s of scanSkillRoot(globalSkillsDir, "global")) {
     if (!byId.has(s.id)) byId.set(s.id, s);
   }
 
-  if (includePlugins) {
+  // Claude loads its own plugins' skills, so only Antigravity needs this scan.
+  if (includePlugins && host === "antigravity") {
     const pluginsDir = path.join(os.homedir(), ".gemini", "config", "plugins");
     if (fs.existsSync(pluginsDir)) {
       try {

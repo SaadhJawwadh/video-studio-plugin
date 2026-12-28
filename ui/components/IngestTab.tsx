@@ -21,6 +21,7 @@ import type {
   WorkspaceBucketUsage,
   WorkspaceCleanupBucketId,
 } from "../types";
+import { forHost } from "../host";
 import { VIDEO_MODES, buildAgentBrief, dispatchToAgent, formatBytesClient } from "../utils";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import { WorkspaceResetPanel } from "./WorkspaceResetPanel";
@@ -204,7 +205,10 @@ export const IngestTab: React.FC<IngestTabProps> = ({
         `Task: Start Footage Audit, ColorSync Calibration & Storyboard Gate for project "${project.id}".`,
         `Source clips: ${rawList}${assetHint}${refHint}`,
         `1. Run ffprobe audit; if 10-bit HLG is present, run macOS /usr/bin/avconvert -p Preset3840x2160 outside sandbox into scratch/${project.id}_build/raw_colorsync_rec709.mov.`,
-        `2. Extract 50ms RMS silence table (< -33 dB, >= 0.14s) + 20s MP3 slices and ground Tamil/English timestamps (${executionMode === "turbo" ? "use workflows/parallel_audio_audit.py" : "listen directly via read_file"}).`,
+        forHost({
+          claude: `2. Extract a 50ms RMS silence table (< -33 dB, >= 0.14s) and ground Tamil/English timestamps with the video-audio-grounder steps: transcribe 20s slices locally, snap to the silence table, and list low-confidence lines for me to check. You cannot hear audio, so do not claim to have listened.`,
+          antigravity: `2. Extract 50ms RMS silence table (< -33 dB, >= 0.14s) + 20s MP3 slices and ground Tamil/English timestamps (${executionMode === "turbo" ? "use workflows/parallel_audio_audit.py" : "listen directly via read_file"}).`,
+        }),
         `3. Build interactive export/${project.id}_storyboard.html + json and call load_storyboard(projectId="${project.id}", ...).`,
       ].join("\n"),
     );

@@ -1,6 +1,8 @@
 export type VideoModeId = 1 | 2 | 3 | 4 | 5 | 6;
 export type StudioTabId = "ingest" | "watch" | "storyboard" | "qc" | "publish";
 export type ExecutionMode = "single" | "turbo";
+export type StudioHost = "antigravity" | "claude";
+
 export type ModelProfile = "auto_orchestrator" | "smart" | "inherit" | "fast";
 export type ThemeSurface = "auto" | "dark" | "light";
 export type ThemeAccent = "antigravity" | "orange" | "amber" | "cobalt" | "emerald" | "crimson" | "mono";

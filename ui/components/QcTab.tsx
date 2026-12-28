@@ -15,6 +15,7 @@ import type {
   ProjectRecord,
   SkillEntry,
 } from "../types";
+import { forHost, isClaudeHost } from "../host";
 import { buildAgentBrief, dispatchToAgent, fmtTimecode, mediaUrl } from "../utils";
 
 interface QcTabProps {
@@ -154,9 +155,18 @@ export const QcTab: React.FC<QcTabProps> = ({
       modelProfile,
       [
         `Task: Run the 3-way Parallel Finish Sprint for "${project.id}" on ONLY "${targetVideo}" (do not modify other videos in the project).`,
-        `Use workflows/parallel_finish_sprint.py:`,
-        `1. video-qc-auditor: cadence/freeze/contact-sheet + 3-slice audio QC -> push with load_qc_report.`,
-        `2. Thumbnail generation via Nano Banana 9:16 using thumb_refs if present.`,
+        ...forHost({
+          claude: [
+            `Run these three independent jobs in parallel subagents if you have them, then push the results yourself:`,
+            `1. video-qc-auditor: cadence/freeze/contact-sheet + measured audio levels -> push with load_qc_report.`,
+            `2. video-thumbnail-designer: layered 9:16 SVG using thumb_refs if present -> push with register_layered_asset.`,
+          ],
+          antigravity: [
+            `Use workflows/parallel_finish_sprint.py:`,
+            `1. video-qc-auditor: cadence/freeze/contact-sheet + 3-slice audio QC -> push with load_qc_report.`,
+            `2. Thumbnail generation via Nano Banana 9:16 using thumb_refs if present.`,
+          ],
+        }),
         `3. video-publishing-packager: YouTube chapters/copy (using -> arrows) + Facebook Reels caption.`,
       ].join("\n"),
     );
@@ -476,14 +486,16 @@ export const QcTab: React.FC<QcTabProps> = ({
             <ImageIcon size={15} color="var(--vs-accent-text)" /> Contact sheets ({project.contactSheets.length})
           </h2>
           <div className="row">
-            <label className="row muted" style={{ cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={bgSprint}
-                onChange={(e) => setBgSprint(e.target.checked)}
-              />
-              Background sprint
-            </label>
+            {!isClaudeHost() && (
+              <label className="row muted" style={{ cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={bgSprint}
+                  onChange={(e) => setBgSprint(e.target.checked)}
+                />
+                Background sprint
+              </label>
+            )}
             <button className="btn btn-sm btn-primary" onClick={handleTurboFinishSprint}>
               <Zap size={12} /> Run finish sprint
             </button>

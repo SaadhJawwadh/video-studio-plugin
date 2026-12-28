@@ -28,6 +28,7 @@ import {
   VIDEO_MODES,
   modelProfileLabel,
 } from "../utils";
+import { forHost, isClaudeHost } from "../host";
 
 interface SkillModelBarProps {
   state: StudioState;
@@ -356,17 +357,31 @@ export const SkillModelBar: React.FC<SkillModelBarProps> = ({
                   }
                 >
                   <option value="auto_orchestrator">
-                    Auto (Follow active Orchestrator; fallback Neon plan/verify + HydraGen workers)
+                    {forHost({
+                      claude: "Auto (current Claude model)",
+                      antigravity: "Auto (Follow active Orchestrator; fallback Neon plan/verify + HydraGen workers)",
+                    })}
                   </option>
                   <option value="smart">
-                    Smart explicit (Neon plan/verify + HydraGen/Flash parallel workers)
+                    {forHost({
+                      claude: "Smart (current model plans, Sonnet does parallel work)",
+                      antigravity: "Smart explicit (Neon plan/verify + HydraGen/Flash parallel workers)",
+                    })}
                   </option>
-                  <option value="inherit">All active model (Neon / Inherit)</option>
-                  <option value="fast">Fast draft (Flash / HydraGen)</option>
+                  <option value="inherit">
+                    {forHost({ claude: "Current Claude model for everything", antigravity: "All active model (Neon / Inherit)" })}
+                  </option>
+                  <option value="fast">
+                    {forHost({ claude: "Fast draft (Haiku)", antigravity: "Fast draft (Flash / HydraGen)" })}
+                  </option>
                 </select>
                 <div className="muted" title={modelProfileLabel(state.modelProfile)}>
                   {state.modelProfile === "auto_orchestrator"
-                    ? "Automatically respects Antigravity's Orchestrator mode when selected; otherwise uses Neon for planning/QC verification and HydraGen/Flash for parallel workers."
+                    ? forHost({
+                        claude: "Uses the Claude model you picked for this chat, including for any parallel work.",
+                        antigravity:
+                          "Automatically respects Antigravity's Orchestrator mode when selected; otherwise uses Neon for planning/QC verification and HydraGen/Flash for parallel workers.",
+                      })
                     : state.executionMode === "turbo"
                       ? "Parallelizes audio slice grounding, storyboard variants, and QC+Thumbnail+Copy sprint; keeps ColorSync, 1.00x base cuts, and full renders single-threaded."
                       : "Runs editing steps sequentially in the current conversation."}
@@ -448,20 +463,28 @@ export const SkillModelBar: React.FC<SkillModelBarProps> = ({
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
-                  <label className="row muted" style={{ cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={showPluginSkills}
-                      onChange={(e) => setShowPluginSkills(e.target.checked)}
-                    />
-                    Include plugin skills
-                  </label>
+                  {!isClaudeHost() && (
+                    <label className="row muted" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={showPluginSkills}
+                        onChange={(e) => setShowPluginSkills(e.target.checked)}
+                      />
+                      Include plugin skills
+                    </label>
+                  )}
                 </div>
 
                 {(
                   [
                     ["Workspace video skills", grouped.workspace],
-                    ["Global skills (~/.gemini/config/skills)", grouped.global],
+                    [
+                      forHost({
+                        claude: "Your Claude skills (~/.claude/skills)",
+                        antigravity: "Global skills (~/.gemini/config/skills)",
+                      }),
+                      grouped.global,
+                    ],
                     ...(showPluginSkills ? ([["Plugin skills", grouped.plugin]] as const) : []),
                   ] as Array<[string, SkillEntry[]]>
                 ).map(([groupTitle, list]) => (

@@ -9,6 +9,7 @@ import type {
   TimelineSegment,
   VideoModeId,
 } from "./types";
+import { isClaudeHost } from "./host";
 
 export const VIDEO_MODES: Array<{ id: VideoModeId; short: string; label: string; desc: string }> = [
   {
@@ -121,7 +122,30 @@ export function mapEditToRawClient(editSec: number, segments: TimelineSegment[])
   return undefined;
 }
 
+const CLAUDE_ROUTING: Record<ModelProfile, string> = {
+  auto_orchestrator: "Use the current model, including for subagents.",
+  smart: "Plan and check with the current model; run parallel subagents on Sonnet.",
+  inherit: "Use the current model for everything.",
+  fast: "Run subagents on Haiku for quick drafts.",
+};
+
+/** Claude rejects ui/message text over 8,000 characters. */
+const CLAUDE_MESSAGE_LIMIT = 8000;
+
+export function fitClaudeMessage(brief: string): string {
+  if (brief.length <= CLAUDE_MESSAGE_LIMIT) return brief;
+  const tail =
+    "\n\n[Shortened to fit. Call get_pending_annotations for this project to read every note in full before editing.]";
+  return brief.slice(0, CLAUDE_MESSAGE_LIMIT - tail.length) + tail;
+}
+
 export function modelProfileLabel(profile: ModelProfile): string {
+  if (isClaudeHost()) {
+    if (profile === "auto_orchestrator") return "Auto (current Claude model; subagents when useful)";
+    if (profile === "smart") return "Smart (current model plans and checks; Sonnet subagents do parallel work)";
+    if (profile === "inherit") return "Current Claude model for everything";
+    return "Fast draft (Haiku subagents)";
+  }
   if (profile === "auto_orchestrator") {
     return "Auto (Follow Active Orchestrator; fallback Neon plan/verify + HydraGen workers)";
   }
@@ -139,10 +163,29 @@ export function buildAgentBrief(
   actionInstruction: string,
 ): string {
   const modeInfo = VIDEO_MODES.find((m) => m.id === project.mode);
-  const skillLines = project.selectedSkills.map((id) => {
+  const skillLines = project.selectedSkills.flatMap((id) => {
     const found = allSkills.find((s) => s.id === id);
-    return found ? `- ${found.name} (${found.skillMdPath})` : `- ${id}`;
+    if (found) return [`- ${found.name} (${found.skillMdPath})`];
+    // Mode defaults name Antigravity skills that may not exist here; don't send Claude looking for them.
+    return isClaudeHost() ? [] : [`- ${id}`];
   });
+
+  if (isClaudeHost()) {
+    return [
+      `[Video Studio Action · Project: ${project.id}]`,
+      `Workspace: ${workspaceRoot}`,
+      `Mode: Option ${project.mode} (${modeInfo?.label ?? ""}) | Subtitles: ${project.subtitleLang}`,
+      `Execution: ${
+        executionMode === "turbo"
+          ? "Run independent work (audio slices, storyboard variants, QC + thumbnail + copy) in parallel subagents if you have them, otherwise in order. Never parallelize ColorSync conversion, base cuts, full renders or caption sync."
+          : "Work through the steps in order, without subagents."
+      }`,
+      `Models: ${CLAUDE_ROUTING[modelProfile]}`,
+      ...(skillLines.length ? ["Selected skills (read and apply):", ...skillLines] : []),
+      "",
+      actionInstruction,
+    ].join("\n");
+  }
 
   const routingRule =
     modelProfile === "auto_orchestrator"
@@ -171,14 +214,15 @@ export async function dispatchToAgent(
   brief: string,
   options?: { newConversation?: boolean; onNotice?: (msg: string) => void },
 ): Promise<{ sent: boolean; backgroundId?: string }> {
+  const claude = isClaudeHost();
   const caps = app?.getHostCapabilities();
   if (app && caps?.message) {
     try {
       const payload: Record<string, unknown> = {
         role: "user",
-        content: [{ type: "text", text: brief }],
+        content: [{ type: "text", text: claude ? fitClaudeMessage(brief) : brief }],
       };
-      if (options?.newConversation) {
+      if (options?.newConversation && !claude) {
         payload._meta = { "com.google.antigravity/message": { target: "new" } };
       }
       const res = await app.sendMessage(payload as Parameters<App["sendMessage"]>[0]);
@@ -186,7 +230,9 @@ export async function dispatchToAgent(
         const meta = (res as { _meta?: { "com.google.antigravity/message"?: { conversationId?: string } } })._meta;
         const cid = meta?.["com.google.antigravity/message"]?.conversationId;
         options?.onNotice?.(
-          cid
+          claude
+            ? "Passed to Claude. If it is waiting in the message box, press Enter to send it."
+            : cid
             ? `Started side chat (${cid.slice(0, 8)}…) — results will sync live into Video Studio.`
             : options?.newConversation
               ? "Dispatched to side chat — results will sync live into Video Studio."
@@ -202,10 +248,16 @@ export async function dispatchToAgent(
   try {
     await navigator.clipboard.writeText(brief);
     options?.onNotice?.(
-      "Host view cannot send chat messages directly — brief copied to clipboard! Paste into chat or open Video Studio in the Side Pane.",
+      claude
+        ? "Couldn't send this to the chat, so it was copied. Paste it into the message box."
+        : "Host view cannot send chat messages directly — brief copied to clipboard! Paste into chat or open Video Studio in the Side Pane.",
     );
   } catch {
-    options?.onNotice?.("Copy failed — open Video Studio in the Side Pane to message the agent directly.");
+    options?.onNotice?.(
+      claude
+        ? "Couldn't send or copy this. Ask Claude in the chat to check your Video Studio notes."
+        : "Copy failed — open Video Studio in the Side Pane to message the agent directly.",
+    );
   }
   return { sent: false };
 }
@@ -220,9 +272,17 @@ export async function attachStudioContextPill(
   if (!app || !caps?.updateModelContext) {
     try {
       await navigator.clipboard.writeText(text);
-      onNotice?.("Context pills require Side Pane — notes copied to clipboard instead.");
+      onNotice?.(
+        isClaudeHost()
+          ? "Notes copied. Paste them into your next message."
+          : "Context pills require Side Pane — notes copied to clipboard instead.",
+      );
     } catch {
-      onNotice?.("Context pills require opening Video Studio in the Side Pane.");
+      onNotice?.(
+        isClaudeHost()
+          ? "Couldn't attach or copy these notes. Ask Claude to check your Video Studio notes."
+          : "Context pills require opening Video Studio in the Side Pane.",
+      );
     }
     return false;
   }

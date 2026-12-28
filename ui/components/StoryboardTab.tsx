@@ -25,6 +25,8 @@ import {
   dispatchToAgent,
   mediaUrl,
 } from "../utils";
+import { forHost } from "../host";
+import { StoryboardFrame } from "./StoryboardFrame";
 
 interface StoryboardVariation {
   id: string;
@@ -264,7 +266,7 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
       skills,
       "turbo",
       modelProfile,
-      `Task: Generate 3-5 playable storyboard variation previews for project "${project.id}" using workflows/parallel_storyboard_variants.py and stitch export/${project.id}_storyboard.html.`,
+      `Task: Generate 3-5 playable storyboard variation previews for project "${project.id}" ${forHost({ claude: "(one parallel subagent per variation if you have them)", antigravity: "using workflows/parallel_storyboard_variants.py" })} and stitch export/${project.id}_storyboard.html.`,
     );
     await dispatchToAgent(app, brief, { onNotice });
   };
@@ -386,11 +388,11 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({
       {subView === "html" ? (
         currentHtml ? (
           <div className="stack-sm">
-            <iframe
+            <StoryboardFrame
               key={`${currentHtml}-${reloadKey}`}
-              className="storyboard-iframe"
-              src={mediaUrl(mediaBaseUrl, mediaToken, currentHtml)}
-              title="HTML Storyboard Preview"
+              mediaBaseUrl={mediaBaseUrl}
+              mediaToken={mediaToken}
+              htmlPath={currentHtml}
             />
             <div className="row" style={{ justifyContent: "space-between" }}>
               <span className="muted path-text">{currentHtml}</span>
