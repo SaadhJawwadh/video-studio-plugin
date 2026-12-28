@@ -237,6 +237,7 @@ var StateStore = class {
   update(mutator) {
     const draft = this.getState();
     mutator(draft);
+    if (JSON.stringify(draft) === JSON.stringify(this.state)) return this.getState();
     draft.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     this.state = draft;
     this.writeAtomic(draft);

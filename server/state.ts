@@ -237,6 +237,9 @@ export class StateStore {
   update(mutator: (draft: StudioState) => void): StudioState {
     const draft = this.getState();
     mutator(draft);
+    // The panel reloads on every state_changed event, and loading rescans the workspace through
+    // update(). Announcing rescans that found nothing new would make it reload forever.
+    if (JSON.stringify(draft) === JSON.stringify(this.state)) return this.getState();
     draft.updatedAt = new Date().toISOString();
     this.state = draft;
     this.writeAtomic(draft);
