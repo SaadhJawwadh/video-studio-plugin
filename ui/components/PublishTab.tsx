@@ -31,6 +31,14 @@ import {
   mediaUrl,
   offsetLocalDateTime,
 } from "../utils";
+import { forHost, isClaudeHost } from "../host";
+
+/** In Claude, sign-in and the final publish click stay with the user. */
+function uploadConfirmLines(): string[] {
+  return isClaudeHost()
+    ? [`I'll sign in myself. Show me the title, account, visibility and time, and wait for my OK before you publish or schedule.`]
+    : [];
+}
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import { LayerStudio } from "./LayerStudio";
 
@@ -97,7 +105,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
 
   const sameChatLocked = !runInSideChat && sameThreadBusy;
   const lockHint = sameThreadBusy
-    ? `Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat, or switch to New side chat`
+    ? `Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat${isClaudeHost() ? "" : ", or switch to New side chat"}`
     : undefined;
 
   useEffect(() => {
@@ -118,7 +126,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
   const guardedDispatch = async (label: string, brief: string, useSideChat: boolean) => {
     if (!useSideChat && (sameThreadBusy || dispatchingRef.current)) {
       onNotice(
-        `Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat, or switch to New side chat.`,
+        `Wait for "${activeChatTaskLabel || "current chat task"}" to finish in this chat${isClaudeHost() ? "." : ", or switch to New side chat."}`,
       );
       return;
     }
@@ -135,7 +143,9 @@ export const PublishTab: React.FC<PublishTabProps> = ({
 
   const handleHydraGenSuggest = async (scope: "hooks" | "all") => {
     const effectiveProfile: ModelProfile = useHydraGen ? "fast" : modelProfile;
-    const workerNote = useHydraGen
+    const workerNote = isClaudeHost()
+      ? `Follow the video-publishing-packager steps${useHydraGen ? ", in a Haiku subagent if you have one" : ""}.`
+      : useHydraGen
       ? `Delegate this to the video-publishing-packager subagent on the HydraGen fast worker tier (Model: "flash").`
       : `Delegate this to the video-publishing-packager subagent using the configured model routing.`;
     const targetPlatforms =
@@ -169,7 +179,13 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       instruction,
     );
     await guardedDispatch(
-      scope === "hooks" ? "HydraGen thumbnail hooks" : "HydraGen copy & options",
+      isClaudeHost()
+        ? scope === "hooks"
+          ? "Thumbnail hooks"
+          : "Copy & options"
+        : scope === "hooks"
+          ? "HydraGen thumbnail hooks"
+          : "HydraGen copy & options",
       brief,
       runInSideChat,
     );
@@ -205,11 +221,17 @@ export const PublishTab: React.FC<PublishTabProps> = ({
       executionMode,
       modelProfile,
       [
-        `Task: Generate a 9:16 Nano Banana Thumbnail for "${project.id}".`,
+        forHost({
+          claude: `Task: Design a 9:16 layered SVG thumbnail for "${project.id}".`,
+          antigravity: `Task: Generate a 9:16 Nano Banana Thumbnail for "${project.id}".`,
+        }),
         `Hook Headline (3-5 words): "${meta.hookHeadline || project.title}"`,
         `Speaker Reference: ${project.publishMeta.speakerRefPath || "(extract calm eye-contact frame from master)"}`,
         `Diagram Reference: ${project.publishMeta.brollRefPath || "(extract signature diagram frame from master)"}`,
-        `Delegate raster generation to the image-generator subagent (or Nano Banana 3 --task svg_layering) at export/thumbnails/${project.id}_layered.svg and call register_layered_asset so the result loads live in Video Studio.`,
+        forHost({
+          claude: `Follow the video-thumbnail-designer steps: build a 1080x1920 SVG from the real reference frames with live <text>, save it to export/thumbnails/${project.id}_layered.svg and call register_layered_asset so it loads live in Video Studio.`,
+          antigravity: `Delegate raster generation to the image-generator subagent (or Nano Banana 3 --task svg_layering) at export/thumbnails/${project.id}_layered.svg and call register_layered_asset so the result loads live in Video Studio.`,
+        }),
       ].join("\n"),
     );
     await guardedDispatch("Generate thumbnail", brief, runInSideChat);
@@ -287,6 +309,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
         `Title: ${payload.title || project.title}`,
         schedLine,
         `Enforce YouTube guardrails: replace >/< with →, respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}).`,
+        ...uploadConfirmLines(),
       ].join("\n"),
     );
     await guardedDispatch(
@@ -320,6 +343,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
         `Caption: ${payload.fbCaption || payload.title || project.title}`,
         schedLine,
         `Never reload an already-open facebook.com/reels/create tab, and respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}).`,
+        ...uploadConfirmLines(),
       ].join("\n"),
     );
     await guardedDispatch(
@@ -358,6 +382,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
         ytLine,
         fbLine,
         `Enforce YouTube guardrails: replace >/< with →, respect 50 MiB browser setInputFiles cap (master size=${masterProbe?.sizeLabel || "unknown"}), and never reload an already-open facebook.com/reels/create tab.`,
+        ...uploadConfirmLines(),
       ].join("\n"),
     );
     await guardedDispatch("Stage/Schedule YouTube & Facebook", brief, false);
@@ -381,6 +406,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
           </button>
         </div>
 
+        {!isClaudeHost() && (
         <div className="segmented" aria-label="Chat thread mode">
           <button
             type="button"
@@ -399,6 +425,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
             New side chat
           </button>
         </div>
+        )}
       </div>
 
       {subMode === "layers" ? (
@@ -539,9 +566,9 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                     className="btn btn-sm btn-tonal"
                     disabled={sameChatLocked}
                     onClick={() => handleHydraGenSuggest("hooks")}
-                    title={lockHint || "Generate 4–5 clickable thumbnail hook options using HydraGen (Flash)"}
+                    title={lockHint || `Generate 4–5 clickable thumbnail hook options${isClaudeHost() ? "" : " using HydraGen (Flash)"}`}
                   >
-                    <Zap size={12} /> HydraGen hooks
+                    <Zap size={12} /> {forHost({ claude: "Suggest hooks", antigravity: "HydraGen hooks" })}
                   </button>
                   <button
                     className="btn btn-primary"
@@ -710,14 +737,14 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                 <label
                   className="row muted"
                   style={{ cursor: "pointer" }}
-                  title="Use HydraGen (Flash) worker for fast title, description, hook, and caption options"
+                  title={`Use ${forHost({ claude: "Haiku", antigravity: "HydraGen (Flash) worker" })} for fast title, description, hook, and caption options`}
                 >
                   <input
                     type="checkbox"
                     checked={useHydraGen}
                     onChange={(e) => setUseHydraGen(e.target.checked)}
                   />
-                  HydraGen (fast)
+                  {forHost({ claude: "Fast (Haiku)", antigravity: "HydraGen (fast)" })}
                 </label>
                 <button
                   className="btn btn-sm btn-tonal"
@@ -725,7 +752,7 @@ export const PublishTab: React.FC<PublishTabProps> = ({
                   onClick={() => handleHydraGenSuggest("all")}
                   title={lockHint}
                 >
-                  <Zap size={12} /> {useHydraGen ? "HydraGen: Suggest & fill" : "Suggest & fill"}
+                  <Zap size={12} /> {useHydraGen && !isClaudeHost() ? "HydraGen: Suggest & fill" : "Suggest & fill"}
                 </button>
               </div>
             </div>

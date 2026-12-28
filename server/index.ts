@@ -13,6 +13,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { startMediaServer } from "./mediaServer.js";
+import { claudeInstructions, configuredHost, detectHost } from "./host.js";
 import { runQuickQcAudit } from "./qc.js";
 import { discoverAllSkills } from "./skills.js";
 import { MODE_SKILL_DEFAULTS, StateStore, createEmptyProject } from "./state.js";
@@ -156,14 +157,19 @@ async function main() {
         "https://fonts.gstatic.com",
       ],
       connectDomains: cspOrigins,
-      frameDomains: cspOrigins,
+      // Claude refuses IP addresses in frameDomains; its storyboard preview uses srcdoc instead.
+      ...(configuredHost() === "claude" ? {} : { frameDomains: cspOrigins }),
     },
   };
 
   const server = new McpServer(
     { name: "video-studio", version: "1.0.0" },
-    { capabilities: { resources: {}, tools: {} } },
+    {
+      capabilities: { resources: {}, tools: {} },
+      ...(configuredHost() === "claude" ? { instructions: claudeInstructions() } : {}),
+    },
   );
+  const currentHost = () => detectHost(server.server.getClientVersion()?.name);
 
   // 1. Register MCP App HTML Resource
   registerAppResource(
@@ -171,7 +177,7 @@ async function main() {
     "Video Studio",
     APP_URI,
     {
-      description: "Antigravity Video Studio interactive UI",
+      description: "Video Studio interactive UI",
       _meta: { ui: resourceUiMeta },
     },
     async () => {
@@ -468,7 +474,7 @@ async function main() {
         ? proj.captionEdits.filter((c) => !c.videoPath || c.videoPath === targetVideoPath)
         : proj.captionEdits;
       const openStoryboardComments = (proj.storyboardComments ?? []).filter((c) => !c.resolved);
-      const allSkills = discoverAllSkills(state.activeWorkspace, true);
+      const allSkills = discoverAllSkills(state.activeWorkspace, true, currentHost());
       const selectedSkillDetails = proj.selectedSkills.map((id) => {
         const found = allSkills.find((s) => s.id === id);
         return found
@@ -505,9 +511,9 @@ async function main() {
   server.registerTool(
     "register_layered_asset",
     {
-      title: "Register Nano Banana Layered Asset",
+      title: "Register Layered Asset",
       description:
-        "Register a Nano Banana 3 layered SVG or raster layer asset (and optional interactionId) in Video Studio's Layer & SVG Studio.",
+        "Register a layered SVG or raster layer asset (and optional Gemini interactionId) in Video Studio's Layer & SVG Studio.",
       inputSchema: {
         projectId: z.string(),
         assetPath: z.string().describe("Workspace-relative path to generated .svg, .png, or .jpg asset"),
@@ -562,7 +568,7 @@ function sanitizeYouTubeText(s: string): string {
     {
       title: "Populate Publish Copy & Thumbnail Options",
       description:
-        "Populate Video Studio's Publish tab with HydraGen-generated thumbnail hook options and YouTube Shorts / Facebook Reels copy options, and optionally auto-fill the active draft fields (auto-sanitizing >/< to →/←).",
+        "Populate Video Studio's Publish tab with generated thumbnail hook options and YouTube Shorts / Facebook Reels copy options, and optionally auto-fill the active draft fields (auto-sanitizing >/< to →/←).",
       inputSchema: {
         projectId: z.string(),
         autoFill: z.boolean().optional(),
@@ -730,11 +736,12 @@ function sanitizeYouTubeText(s: string): string {
       const state = store.update((draft) => {
         discoverAndSyncProjects(draft);
       });
-      const skills = discoverAllSkills(state.activeWorkspace, args.includePluginSkills ?? true);
+      const skills = discoverAllSkills(state.activeWorkspace, args.includePluginSkills ?? true, currentHost());
       const workspaceUsage = getWorkspaceCleanupUsage(state.activeWorkspace);
       const data = {
         state,
         skills,
+        host: currentHost(),
         workspaceUsage,
         mediaBaseUrl: media.baseUrl,
         mediaToken: media.token,
@@ -991,7 +998,7 @@ function sanitizeYouTubeText(s: string): string {
     },
     async (args) => {
       const root = store.getState().activeWorkspace;
-      const skills = discoverAllSkills(root, args.includePluginSkills ?? true);
+      const skills = discoverAllSkills(root, args.includePluginSkills ?? true, currentHost());
       return makeTextResult("ok", { skills });
     },
   );
